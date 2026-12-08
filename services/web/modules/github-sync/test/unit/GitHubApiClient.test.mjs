@@ -4,10 +4,11 @@ import assert from 'node:assert/strict'
 describe('GitHub branch import API', () => {
   beforeEach(async ctx => {
     ctx.fetchJson = vi.fn()
+    ctx.fetchJsonWithResponse = vi.fn()
     vi.doMock('@overleaf/settings', () => ({ default: {} }))
     vi.doMock('@overleaf/fetch-utils', () => ({
       fetchJson: ctx.fetchJson,
-      fetchJsonWithResponse: vi.fn(),
+      fetchJsonWithResponse: ctx.fetchJsonWithResponse,
       fetchStreamWithResponse: vi.fn(),
       fetchNothing: vi.fn(),
       fetchStream: vi.fn(),
@@ -28,6 +29,23 @@ describe('GitHub branch import API', () => {
         headers: expect.objectContaining({
           Authorization: 'Bearer token',
         }),
+      })
+    )
+  })
+
+  it('reads bounded graph history without dropping merge parent metadata', async ctx => {
+    const commits = [{ sha: 'merge', parents: [{ sha: 'a' }, { sha: 'b' }] }]
+    ctx.fetchJsonWithResponse.mockResolvedValue({
+      json: commits,
+      response: { headers: new Headers({ link: '<next>; rel="next"' }) },
+    })
+    expect(
+      await ctx.api.getGraphCommits('token', 'owner/paper', 'merge', 100)
+    ).toEqual({ commits, hasMore: true })
+    expect(ctx.fetchJsonWithResponse).toHaveBeenCalledWith(
+      'https://api.github.com/repos/owner/paper/commits?sha=merge&per_page=100',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer token' }),
       })
     )
   })

@@ -266,6 +266,27 @@ async function listArchivedDocuments(req, res) {
   res.json({ documents: await listDocuments(req.params.project_id) })
 }
 
+async function getGitGraph(req, res) {
+  const { project_id: projectId, sha } = req.params
+  if (sha && !/^[a-f0-9]{40}$/i.test(sha)) return res.sendStatus(400)
+  const userId = SessionManager.getLoggedInUserId(req.session)
+  try {
+    const graph = await import('./GitGraph.mjs')
+    res.set('Cache-Control', 'no-store')
+    res.json(
+      sha
+        ? await graph.getCommitDetails(userId, projectId, sha)
+        : await graph.getGraph(userId, projectId)
+    )
+  } catch (err) {
+    if (err instanceof InvalidTokenError) {
+      return res.status(401).json({ code: 'github_auth_required' })
+    }
+    const status = OError.getFullInfo(err)?.status || err.status || 500
+    res.status(status).json({ message: 'GitHub graph is unavailable' })
+  }
+}
+
 async function getArchivedDocument(req, res) {
   const { project_id: projectId, doc_id: docId } = req.params
   if (!/^[a-f0-9]{24}$/i.test(docId)) return res.sendStatus(400)
@@ -295,6 +316,7 @@ async function unlinkRepo(req, res) {
   res.sendStatus(200)
 }
 export default {
+  getGitGraph: expressify(getGitGraph),
   getConnectionStatus: expressify(getConnectionStatus),
   getProjectState: expressify(getProjectState),
   oauth2: expressify(oauth2),

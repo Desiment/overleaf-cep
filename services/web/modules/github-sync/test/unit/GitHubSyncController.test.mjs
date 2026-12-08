@@ -10,6 +10,8 @@ describe('GitHub branch navigation controller', () => {
     }
     ctx.state = vi.fn().mockResolvedValue({ groupId: 'group' })
     ctx.legacySwitch = vi.fn().mockResolvedValue({ defaultBranchName: 'B' })
+    ctx.graph = vi.fn().mockResolvedValue({ page: { commits: [] } })
+    vi.doMock('../../app/src/GitGraph.mjs', () => ({ getGraph: ctx.graph }))
     vi.doMock('../../app/src/BranchProjectManager.mjs', () => ({
       default: ctx.manager,
     }))
@@ -42,7 +44,12 @@ describe('GitHub branch navigation controller', () => {
       body: { branchName: 'B' },
       session: {},
     }
-    ctx.res = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    ctx.res = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      set: vi.fn(),
+      sendStatus: vi.fn(),
+    }
   })
 
   it('returns a separate project without calling the legacy snapshot replacement', async ctx => {
@@ -79,5 +86,25 @@ describe('GitHub branch navigation controller', () => {
       'branch-a'
     )
     expect(ctx.manager.getOrImportBranch).not.toHaveBeenCalled()
+  })
+
+  it('passes the viewer identity to the graph and prevents response caching', async ctx => {
+    await ctx.controller.getGitGraph(ctx.req, ctx.res, vi.fn())
+    expect(ctx.graph).toHaveBeenCalledWith('member', 'branch-a')
+    expect(ctx.res.set).toHaveBeenCalledWith('Cache-Control', 'no-store')
+    expect(ctx.res.json).toHaveBeenCalledWith({ page: { commits: [] } })
+    expect(ctx.manager.getOrImportBranch).not.toHaveBeenCalled()
+    expect(ctx.legacySwitch).not.toHaveBeenCalled()
+  })
+
+  it('reports a missing viewer connection without falling back to another token', async ctx => {
+    const { InvalidTokenError } =
+      await import('../../app/src/GitSyncErrors.mjs')
+    ctx.graph.mockRejectedValue(
+      new InvalidTokenError('no user token', { status: 400 })
+    )
+    await ctx.controller.getGitGraph(ctx.req, ctx.res, vi.fn())
+    expect(ctx.res.status).toHaveBeenCalledWith(401)
+    expect(ctx.res.json).toHaveBeenCalledWith({ code: 'github_auth_required' })
   })
 })

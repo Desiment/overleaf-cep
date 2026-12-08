@@ -8,6 +8,7 @@ import OLFormLabel from '@/shared/components/ol/ol-form-label'
 import Notification from '@/shared/components/notification'
 import { navigateToBranch } from '../branch-navigation'
 import GitHubDocumentArchive from './github-document-archive'
+import GitHubGitGraph from './github-git-graph'
 
 type Branches = {
   linked: boolean
@@ -113,7 +114,8 @@ export default function GitHubBranchSelector({
               content={t('github_branches_local_only')}
             />
           )}
-          <div className="mt-2">
+          <div className="mt-2 d-flex flex-wrap gap-2">
+            <GitHubGitGraph projectId={projectId} />
             <GitHubDocumentArchive projectId={projectId} />
           </div>
         </>

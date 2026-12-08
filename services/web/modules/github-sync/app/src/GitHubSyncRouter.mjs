@@ -96,6 +96,19 @@ export default {
       GitHubSyncController.gitMerge
     )
 
+    // The graph is read-only, but requires the viewer's own GitHub read access.
+    webRouter.get(
+      '/project/:project_id/github-sync/graph',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getGitGraph
+    )
+    webRouter.get(
+      '/project/:project_id/github-sync/graph/commit/:sha',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getGitGraph
+    )
     // Navigation and discovery do not require a GitHub account or write access.
     webRouter.get(
       '/project/:project_id/github-sync/archive',

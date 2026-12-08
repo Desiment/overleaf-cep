@@ -8,6 +8,7 @@ describe('GitHub navigation route authorization', () => {
     ctx.list = vi.fn()
     ctx.open = vi.fn()
     ctx.merge = vi.fn()
+    ctx.graph = vi.fn()
     vi.doMock(
       '../../../../app/src/Features/Authentication/AuthenticationController.mjs',
       () => ({ default: { requireLogin: () => ctx.login } })
@@ -26,6 +27,7 @@ describe('GitHub navigation route authorization', () => {
         listProjectBranches: ctx.list,
         changeBranch: ctx.open,
         gitMerge: ctx.merge,
+        getGitGraph: ctx.graph,
       },
     }))
     ctx.router = { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
@@ -56,5 +58,19 @@ describe('GitHub navigation route authorization', () => {
       ctx.write,
       ctx.merge
     )
+  })
+
+  it('protects graph and commit details with login and project read authorization', ctx => {
+    for (const path of [
+      '/project/:project_id/github-sync/graph',
+      '/project/:project_id/github-sync/graph/commit/:sha',
+    ]) {
+      expect(ctx.router.get).toHaveBeenCalledWith(
+        path,
+        ctx.login,
+        ctx.read,
+        ctx.graph
+      )
+    }
   })
 })

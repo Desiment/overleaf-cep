@@ -279,6 +279,9 @@ two-user browser verification below. No migration, deployment or push was run.
 
 ## Production rollout gate (not executed by this change)
 
+The optional [read-only Git graph](GIT-GRAPH.md) is a separate viewer. It does not
+run Sync or change branch storage and requires the viewer's own GitHub access.
+
 The intended target is the nearly empty production instance, not a staging
 instance. Deployment remains a separate approved operation.
 

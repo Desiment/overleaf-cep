@@ -356,6 +356,44 @@ async function listRepoBranches(token, repoFullName) {
   return all
 }
 
+// Bounded, read-only data for the graph. Preserve parent SHAs for the renderer.
+async function getGraphBranchHeads(token, repoFullName, limit) {
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/branches?per_page=${limit}`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphBranchHeads'
+  )
+  return {
+    branches: json.map(branch => ({ name: branch.name, sha: branch.commit.sha })),
+    hasMore: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
+async function getGraphCommits(token, repoFullName, sha, limit) {
+  const params = new URLSearchParams({ sha, per_page: String(limit) })
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/commits?${params}`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphCommits'
+  )
+  return {
+    commits: json,
+    hasMore: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
+async function getGraphCommitDetails(token, repoFullName, sha) {
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/commits/${sha}?per_page=100`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphCommitDetails'
+  )
+  return {
+    commit: json,
+    hasMoreFiles: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
 // Git (blobs / trees / commits)
 function uploadBlob(token, repoFullName, buffer) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/blobs`, {
@@ -521,6 +559,9 @@ function getRepoZipball(token, repoFullName, sha) {
 }
 
 export default {
+  getGraphBranchHeads,
+  getGraphCommits,
+  getGraphCommitDetails,
   maxConcurrency,
   getOAuth2Url,
   exchangeCodeForToken,
