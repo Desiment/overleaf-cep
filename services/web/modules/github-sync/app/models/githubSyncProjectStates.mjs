@@ -39,6 +39,7 @@ export const GitHubSyncProjectStatesSchema = new Schema(
         return this.groupId != null
       },
     },
+    lastSyncAt: { type: Date, default: null },
     lastSyncVersion: {
       type: Number,
       default: null,

@@ -21,7 +21,10 @@ import GitSyncConfirmUnlinkModal from './git-sync-confirm-unlink-modal'
 import GitSyncUnlinkUnavailableModal from './git-sync-unlink-unavailable-modal'
 import GitSyncCannotExportModal from './git-sync-cannot-export-modal'
 
-import { GitSyncModalStatus, ProjectSyncState } from '../../types/git-sync-types'
+import {
+  GitSyncModalStatus,
+  ProjectSyncState,
+} from '../../types/git-sync-types'
 
 type GitSyncModalProps = {
   show: boolean
@@ -40,25 +43,26 @@ function GitSyncModal({
   modalStatus,
   setModalStatus,
 }: GitSyncModalProps) {
-
   const { t } = useTranslation()
   const [commitMessage, setCommitMessage] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
+  const [retry, setRetry] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [syncResult, setSyncResult] = useState<'synced' | 'received' | null>(
+    null
+  )
 
-const {
-  runAsync: runAsyncConn,
-  error: errorConn,
-  setError: setErrorConn,
-  data: dataConn,
-} = useAsync<boolean>()
+  const { runAsync: runAsyncConn, setError: setErrorConn } = useAsync<boolean>()
 
-const {
-  runAsync,
-  data: projectSyncState,
-  setData: setProjectSyncState,
-  error,
-  setError,
-} = useAsync<ProjectSyncState>()
+  const {
+    runAsync,
+    data: projectSyncState,
+    setError,
+  } = useAsync<ProjectSyncState>()
+
+  useEffect(() => {
+    if (!show) setSyncResult(null)
+  }, [show])
 
   useEffect(() => {
     if (!show) return
@@ -124,19 +128,26 @@ const {
     }
 
     fetchConnectionStatus()
-
-  }, [show, modalStatus, projectId, runAsyncConn, runAsync])
+  }, [show, modalStatus, projectId, runAsyncConn, runAsync, retry])
 
   return (
-    <OLModal show={show} onHide={handleHide} backdrop="static" themed="true">
-      <OLModalHeader closeButton>
+    <OLModal
+      show={show}
+      onHide={() => {
+        if (!busy) handleHide()
+      }}
+      backdrop="static"
+      keyboard={!busy}
+      themed
+    >
+      <OLModalHeader closeButton={!busy}>
         <OLModalTitle>{t('sync_with_github')}</OLModalTitle>
       </OLModalHeader>
 
       {modalStatus === 'loading' && (
         <GitSyncLoadingModal
           handleHide={handleHide}
-          setModalStatus={setModalStatus}
+          onRetry={() => setRetry(value => value + 1)}
           errorMessage={errorMessage}
         />
       )}
@@ -150,7 +161,7 @@ const {
         />
       )}
 
-      {modalStatus === 'cannot-export' && (
+      {modalStatus === 'cannot-export' && projectSyncState && (
         <GitSyncCannotExportModal
           projectSyncState={projectSyncState}
           handleHide={handleHide}
@@ -158,19 +169,17 @@ const {
       )}
 
       {modalStatus === 'need-auth' && (
-        <GitSyncNeedAuthModal
-          handleHide={handleHide}
-        />
+        <GitSyncNeedAuthModal handleHide={handleHide} />
       )}
 
-      {modalStatus === 'need-permission' && (
+      {modalStatus === 'need-permission' && projectSyncState && (
         <GitSyncNeedPermissionModal
           handleHide={handleHide}
           projectSyncState={projectSyncState}
         />
       )}
 
-      {modalStatus === 'merge-overview' && (
+      {modalStatus === 'merge-overview' && projectSyncState && (
         <GitSyncMergeOverviewModal
           projectId={projectId}
           projectSyncState={projectSyncState}
@@ -178,10 +187,11 @@ const {
           handleHide={handleHide}
           commitMessage={commitMessage}
           setCommitMessage={setCommitMessage}
+          syncResult={syncResult}
         />
       )}
 
-      {modalStatus === 'confirm-unlink' && (
+      {modalStatus === 'confirm-unlink' && projectSyncState && (
         <GitSyncConfirmUnlinkModal
           projectId={projectId}
           projectSyncState={projectSyncState}
@@ -190,11 +200,12 @@ const {
         />
       )}
 
-      {modalStatus === 'unlink-unavailable' && (
+      {modalStatus === 'unlink-unavailable' && projectSyncState && (
         <GitSyncUnlinkUnavailableModal
           projectId={projectId}
           setModalStatus={setModalStatus}
           handleHide={handleHide}
+          canUnlink={projectSyncState.canUnlink === true}
         />
       )}
 
@@ -207,18 +218,19 @@ const {
           commitMessage={commitMessage}
           setCommitMessage={setCommitMessage}
           projectId={projectId}
-          setProjectSyncState={setProjectSyncState}
+          receiveOnly={projectSyncState?.canPush === false}
+          setSyncResult={setSyncResult}
+          setBusy={setBusy}
         />
       )}
 
-      {modalStatus === 'show-conflict' && (
+      {modalStatus === 'show-conflict' && projectSyncState && (
         <GitSyncConflictModal
           projectSyncState={projectSyncState}
           handleHide={handleHide}
           setModalStatus={setModalStatus}
         />
       )}
-
     </OLModal>
   )
 }

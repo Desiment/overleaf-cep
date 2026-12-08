@@ -62,6 +62,7 @@ export default function GitHubDocumentArchive({
     setError(false)
     setArchive(undefined)
     setSelected('')
+    setDocuments([])
     getJSON<{ documents: ArchivedDocument[] }>(
       `/project/${projectId}/github-sync/archive`
     )
@@ -117,7 +118,11 @@ export default function GitHubDocumentArchive({
           <OLFormSelect
             id="github-archived-document"
             value={selected}
-            onChange={event => setSelected(event.target.value)}
+            disabled={loading || documents.length === 0}
+            onChange={event => {
+              setArchive(undefined)
+              setSelected(event.target.value)
+            }}
           >
             <option value="">{t('github_select_archived_document')}</option>
             {documents.map(doc => (
@@ -128,6 +133,9 @@ export default function GitHubDocumentArchive({
             ))}
           </OLFormSelect>
           {loading && <p role="status">{t('loading')}</p>}
+          {!loading && !error && documents.length === 0 && (
+            <p>{t('github_archive_empty')}</p>
+          )}
           {error && (
             <Notification
               type="error"

@@ -2,14 +2,8 @@ import { useTranslation } from 'react-i18next'
 import { useState, useEffect } from 'react'
 import useAsync from '@/shared/hooks/use-async'
 import { debugConsole } from '@/utils/debugging'
-import {
-  getJSON,
-  postJSON
-} from '@/infrastructure/fetch-json'
-import {
-  OLModalBody,
-  OLModalFooter,
-} from '@/shared/components/ol/ol-modal'
+import { getJSON, postJSON } from '@/infrastructure/fetch-json'
+import { OLModalBody, OLModalFooter } from '@/shared/components/ol/ol-modal'
 import Notification from '@/shared/components/notification'
 import OLButton from '@/shared/components/ol/ol-button'
 import OLForm from '@/shared/components/ol/ol-form'
@@ -38,12 +32,11 @@ const GitSyncExportModal = ({
   projectId,
   projectName,
   handleHide,
-  setModalStatus
+  setModalStatus,
 }: GitSyncExportModalProps) => {
   const { t } = useTranslation()
 
   const [selectedOwner, setSelectedOwner] = useState('')
-  const [errorMessage, setErrorMessage] = useState('')
   const [repoName, setRepoName] = useState(projectName)
   const [description, setDescription] = useState('')
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
@@ -51,13 +44,15 @@ const GitSyncExportModal = ({
   const {
     runAsync: runAsyncUserAndOrgs,
     data: userAndOrgs,
-    error: errorUserAndOrgs
+    error: errorUserAndOrgs,
   } = useAsync<OrgsResponse>()
 
   useEffect(() => {
     runAsyncUserAndOrgs(getJSON('/user/github-sync/orgs'))
       .then(userAndOrgs => setSelectedOwner(userAndOrgs?.user))
-      .catch(err => debugConsole.error(err?.data?.message || err?.message || err))
+      .catch(err =>
+        debugConsole.error(err?.data?.message || err?.message || err)
+      )
   }, [])
 
   const { isLoading, error, setError, runAsync } = useAsync<void>()
@@ -66,19 +61,22 @@ const GitSyncExportModal = ({
     const isPublic = visibility === 'public'
     const org = selectedOwner === userAndOrgs?.user ? undefined : selectedOwner
 
-    runAsync(postJSON(`/project/${projectId}/github-sync/export`, {
-      body: {
-        name: repoName,
-        description,
-        isPublic,
-        org,
-      },
-    }))
+    runAsync(
+      postJSON(`/project/${projectId}/github-sync/export`, {
+        body: {
+          name: repoName,
+          description,
+          isPublic,
+          org,
+        },
+      })
+    )
       .then(() => setModalStatus('loading'))
       .catch(err => {
         debugConsole.error(err?.data?.message || err?.message || err)
-        if (!err?.data?.key) setError(t('something_went_wrong_server'))
-        else setError(t(err.data.key))
+        if (!err?.data?.key)
+          setError(new Error(t('something_went_wrong_server')))
+        else setError(new Error(t(err.data.key)))
       })
   }
 
@@ -89,12 +87,7 @@ const GitSyncExportModal = ({
         <h4>{t('export_project_to_github')}</h4>
         <p>{t('project_not_linked_to_github')}</p>
 
-        {error && (
-          <Notification
-            type="error"
-            content={error}
-          />
-        )}
+        {error && <Notification type="error" content={error.message} />}
 
         {errorUserAndOrgs && (
           <Notification
@@ -103,7 +96,12 @@ const GitSyncExportModal = ({
           />
         )}
 
-        <OLForm onSubmit={createRepo}>
+        <OLForm
+          onSubmit={event => {
+            event.preventDefault()
+            if (repoName.trim() && selectedOwner && !isLoading) createRepo()
+          }}
+        >
           <OLRow>
             <OLCol xs={4}>
               <OLFormGroup>
@@ -207,17 +205,19 @@ const GitSyncExportModal = ({
       </OLModalBody>
 
       <OLModalFooter>
-        <OLButton
-          variant="secondary"
-          onClick={handleHide}
-        >
+        <OLButton variant="secondary" onClick={handleHide}>
           {t('cancel')}
         </OLButton>
 
         <OLButton
           variant="primary"
           onClick={createRepo}
-          disabled={!repoName.trim() || isLoading}
+          disabled={
+            !repoName.trim() ||
+            !selectedOwner ||
+            !!errorUserAndOrgs ||
+            isLoading
+          }
           isLoading={isLoading}
         >
           {t('create_project_in_github')}

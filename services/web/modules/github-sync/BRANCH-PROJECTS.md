@@ -239,6 +239,44 @@ These checks do not replace the two-user live GitHub/browser verification in
 stage 5, especially archive rendering, rejected message draft retention, and
 comment anchors after reconnect. No migration or deployment was performed.
 
+## UI completion (2026-12-08)
+
+The Sync modal now identifies the current branch, its comparison commit and the
+last completed Sync time. `lastSyncAt` is optional and is recorded only after a
+successful Sync, including a no-op or receive-only Sync. Existing connections and
+new imports show "Not recorded yet" until that happens; no historical time is
+inferred or backfilled. The comparison commit is not labelled as publication of
+all local work: receive-only Sync can leave local files pending.
+
+Local file changes and incoming commits are shown separately. Receive-only users
+get a receive action without a commit-message field. No-change actions are
+disabled; grouped multi-branch unlink is not offered. A failed status read offers
+retry, not unlink. While Sync runs, the modal cannot be dismissed; errors stop the
+spinner and offer a status check rather than replaying the write. Completion
+reloads the full state, preserving owner/permission metadata. The existing
+temporary-branch conflict flow names the actual target branch. Rewritten-history
+recovery remains unsupported in this UI and its Sync action is disabled.
+
+For grouped branches, A → B → A reopens the same internal projects without
+importing or replacing documents. Saved messages, replies, authors, statuses and
+document anchors remain branch-local. Discussions are fetched by project ID;
+navigation does not copy them between branches. This does **not** promise that
+unsent comment-form drafts survive page navigation. Legacy in-place branch
+retargeting is not the independent-branch model and has no new guarantee here.
+
+Verification: **72 existing backend tests** and **43 existing frontend tests**
+passed, including reopening the same branch IDs, editor comments and reconnect.
+Eight one-off JSDOM UI checks passed for publication, no-change state, receive-only
+pending work, receiving with local work, loading retry, conflict target text,
+post-Sync metadata refresh and archive anchors/messages. Two one-off mocked
+backend checks passed for unlink/permission metadata and completed-Sync time.
+No new test files were added to the repository. TypeScript reports **166**
+diagnostics (down from 197), **none in `modules/github-sync`**. This is not a clean
+repository-wide type check. Syntax, locale JSON and diff checks passed.
+
+These are component/unit checks with mocked persistence and GitHub, not the live
+two-user browser verification below. No migration, deployment or push was run.
+
 ## Production rollout gate (not executed by this change)
 
 The intended target is the nearly empty production instance, not a staging
@@ -283,4 +321,5 @@ instance. Deployment remains a separate approved operation.
 If the gate fails, stop new imports and investigate. Do not automatically revert
 to the old application against grouped data, drop indexes, remove branches, or
 retry an import with an unknown outcome. Restoration is a separately approved
-operation. The new Sync algorithm and submodule support remain future work.
+operation. Submodule support and the explicitly deferred recovery/policy work
+remain future work.

@@ -1,5 +1,5 @@
 export type GitSyncModalStatus =
-    'loading'
+  | 'loading'
   | 'need-export'
   | 'cannot-export'
   | 'need-auth'
@@ -14,7 +14,16 @@ export type GitSyncModalStatus =
 export type ProjectSyncState = {
   canPush?: boolean
   hasIndependentBranches?: boolean
-  mergeStatus: 'clean' | 'conflict' | 'diverged' | 'need-export' | 'need-permission'
+  hasMultipleBranches?: boolean
+  canUnlink?: boolean
+  lastSyncCommit?: string
+  lastSyncAt?: string | null
+  mergeStatus:
+    | 'clean'
+    | 'conflict'
+    | 'diverged'
+    | 'need-export'
+    | 'need-permission'
   repoFullName: string
   defaultBranchName: string
   unmergedBranchName: string | null

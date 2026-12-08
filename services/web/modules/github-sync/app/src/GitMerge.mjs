@@ -198,6 +198,9 @@ async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIs
   }
 
   const newMergeStatus = newUnmergedBranchName ? 'conflict' : 'clean'
+  if (newMergeStatus === 'clean') {
+    await SyncStateManager.updateProjectState(projectId, { lastSyncAt: new Date() })
+  }
   return {
     mergeStatus: newMergeStatus, repoFullName, defaultBranchName,
     hasIndependentBranches: Boolean(projectSyncState.groupId),

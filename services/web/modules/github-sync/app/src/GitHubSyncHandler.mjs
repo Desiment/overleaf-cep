@@ -12,6 +12,7 @@ import BranchProjectManager from './BranchProjectManager.mjs'
 import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
 import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
 import { sameFiles, snapshotHashes } from './SnapshotFiles.mjs'
+import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -31,8 +32,16 @@ async function getProjectState(userId, projectId) {
   let pss = null
   const state = await SyncStateManager.getProjectState(projectId)
   if (state) {
-    const { mergeStatus, repoFullName, defaultBranchName, unmergedBranchName } = state
-    pss = { mergeStatus, repoFullName, defaultBranchName, unmergedBranchName, hasIndependentBranches: Boolean(state.groupId) }
+    const {
+      mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
+      lastSyncCommit, lastSyncAt,
+    } = state
+    pss = {
+      mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
+      lastSyncCommit, lastSyncAt, hasIndependentBranches: Boolean(state.groupId),
+    }
+    pss.hasMultipleBranches = Boolean(state.groupId) &&
+      (await GitHubSyncProjectStates.countDocuments({ groupId: state.groupId })) > 1
   }
   if (!pss) {
     pss = { mergeStatus: 'need-export' }
@@ -59,6 +68,7 @@ async function getProjectState(userId, projectId) {
   // Verify read access. Lack of push access still permits receive-only Sync.
   const repository = await api.getRepository(token, pss.repoFullName)
   pss.canPush = repository.permissions?.push === true
+  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches
   return pss
 }
 
