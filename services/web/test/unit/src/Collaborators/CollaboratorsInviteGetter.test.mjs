@@ -10,6 +10,13 @@ const MODULE_PATH =
 
 describe('CollaboratorsInviteGetter', function () {
   beforeEach(async function (ctx) {
+    ctx.getRootProjectId = vi.fn().mockImplementation(async id => id)
+    vi.doMock(
+      '../../../../app/src/Features/Project/ProjectGroupHandler.mjs',
+      () => ({
+        default: { getRootProjectId: ctx.getRootProjectId },
+      })
+    )
     ctx.ProjectInvite = class ProjectInvite {
       constructor(options) {
         if (options == null) {
@@ -83,6 +90,17 @@ describe('CollaboratorsInviteGetter', function () {
       }
     })
 
+    it('counts shared invitations at the root for a branch request', async ctx => {
+      const root = new ObjectId()
+      ctx.getRootProjectId.mockResolvedValue(root)
+      await ctx.call()
+      expect(ctx.ProjectInvite.countDocuments).to.be.calledWith({
+        projectId: root,
+        privileges: { $ne: 'readOnly' },
+        reusable: { $ne: true },
+      })
+    })
+
     it('should produce the count of documents', async function (ctx) {
       const count = await ctx.call()
       expect(ctx.ProjectInvite.countDocuments).to.be.calledWith({
@@ -121,6 +139,16 @@ describe('CollaboratorsInviteGetter', function () {
           ctx.projectId
         )
       }
+    })
+
+    it('lists invitations from the root rather than branch-local records', async ctx => {
+      const root = new ObjectId()
+      ctx.getRootProjectId.mockResolvedValue(root)
+      await ctx.call()
+      expect(ctx.ProjectInvite.find).to.be.calledWith({
+        projectId: root,
+        reusable: { $ne: true },
+      })
     })
 
     describe('when all goes well', function () {

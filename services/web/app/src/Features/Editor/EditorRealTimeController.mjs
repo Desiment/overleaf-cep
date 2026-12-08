@@ -15,6 +15,8 @@ import Metrics from '@overleaf/metrics'
 import RedisWrapper from '../../infrastructure/RedisWrapper.mjs'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import ProjectGroupHandler from '../Project/ProjectGroupHandler.mjs'
+import logger from '@overleaf/logger'
 let EditorRealTimeController
 const rclient = RedisWrapper.client('pubsub')
 
@@ -22,8 +24,37 @@ const HOST = os.hostname()
 const RND = crypto.randomBytes(4).toString('hex') // generate a random key for this process
 let COUNT = 0
 
+const SHARED_EVENTS = new Set([
+  'compilerUpdated',
+  'spellCheckLanguageUpdated',
+  'project:membership:changed',
+  'project:collaboratorAccessLevel:changed',
+  'project:publicAccessLevel:changed',
+  'userRemovedFromProject',
+])
+
 export default EditorRealTimeController = {
   emitToRoom(roomId, message, ...payload) {
+    if (roomId !== 'all' && SHARED_EVENTS.has(message)) {
+      const delivery = ProjectGroupHandler.getProjectIds(roomId).then(ids =>
+        Promise.all(
+          ids.map(id => this.emitToSingleRoom(id, message, ...payload))
+        )
+      )
+      // Some legacy callers are fire-and-forget. Keep their errors observable;
+      // awaited callers still receive the rejection and must not report success.
+      delivery.catch(err =>
+        logger.error(
+          { err, roomId, message },
+          'Failed to deliver shared project event'
+        )
+      )
+      return delivery
+    }
+    return this.emitToSingleRoom(roomId, message, ...payload)
+  },
+
+  emitToSingleRoom(roomId, message, ...payload) {
     // create a unique message id using a counter
     const messageId = `web:${HOST}:${RND}-${COUNT++}`
     let channel

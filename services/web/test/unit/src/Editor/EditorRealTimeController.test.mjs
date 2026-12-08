@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import path from 'node:path'
 import sinon from 'sinon'
 const modulePath = path.join(
@@ -8,6 +8,13 @@ const modulePath = path.join(
 
 describe('EditorRealTimeController', function () {
   beforeEach(async function (ctx) {
+    ctx.getProjectIds = vi.fn().mockResolvedValue(['root', 'branch-b'])
+    vi.doMock(
+      '../../../../app/src/Features/Project/ProjectGroupHandler.mjs',
+      () => ({
+        default: { getProjectIds: ctx.getProjectIds },
+      })
+    )
     ctx.rclient = { publish: sinon.stub() }
 
     vi.doMock('../../../../app/src/infrastructure/RedisWrapper', () => ({
@@ -83,6 +90,43 @@ describe('EditorRealTimeController', function () {
         )
         .should.equal(true)
     })
+  })
+
+  it('fans out shared settings and membership events to every branch room', async ctx => {
+    for (const event of [
+      'compilerUpdated',
+      'spellCheckLanguageUpdated',
+      'userRemovedFromProject',
+      'project:collaboratorAccessLevel:changed',
+      'project:membership:changed',
+    ]) {
+      ctx.rclient.publish.resetHistory()
+      await ctx.EditorRealTimeController.emitToRoom(
+        'branch-b',
+        event,
+        'payload'
+      )
+      expect(ctx.rclient.publish.callCount).toBe(2)
+      const messages = ctx.rclient.publish.args.map(args => JSON.parse(args[1]))
+      expect(messages.map(message => message.room_id)).toEqual([
+        'root',
+        'branch-b',
+      ])
+      expect(messages.every(message => message.message === event)).toBe(true)
+    }
+  })
+
+  it('does not broadcast document changes to other branches', async ctx => {
+    await ctx.EditorRealTimeController.emitToRoom(
+      'branch-b',
+      'reciveNewDoc',
+      'doc'
+    )
+    expect(ctx.getProjectIds).not.toHaveBeenCalled()
+    expect(ctx.rclient.publish.callCount).toBe(1)
+    expect(JSON.parse(ctx.rclient.publish.firstCall.args[1]).room_id).toBe(
+      'branch-b'
+    )
   })
 
   describe('emitToAll', function () {

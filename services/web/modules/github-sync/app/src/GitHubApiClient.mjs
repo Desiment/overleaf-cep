@@ -256,6 +256,20 @@ function getPushPermission(token, repoFullName) {
 }
 
 // repos
+function getRepository(token, repoFullName) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getRepository')
+}
+
+function getRepositoryById(token, repositoryId) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repositories/${encodeURIComponent(repositoryId)}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getRepositoryById')
+}
+
 function createRepo(token, { name, description, isPublic, org }) {
   const url = org ? `${GITHUB_API_BASE}/orgs/${org}/repos` : `${GITHUB_API_BASE}/user/repos`
   return fetchGitHubJson(url, {
@@ -409,14 +423,19 @@ function listBlobsAtCommit(token, repoFullName, commit) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/trees/${commit}?recursive=1`, {
     headers: buildHeaders(token),
     signal: AbortSignal.timeout(REQUEST_LONG_TIMEOUT_MS)
-  }, 'listBlobsAtCommit').then(r =>
-    (r.tree || [])
+  }, 'listBlobsAtCommit').then(r => {
+    if (r.truncated || (r.tree || []).some(entry => entry.type === 'commit')) {
+      const error = new Error('GitHub submodules and truncated file trees are not supported yet')
+      error.status = 422
+      throw error
+    }
+    return (r.tree || [])
       .filter(entry => entry.type === 'blob')
       .map(entry => ({
         sha: entry.sha,
         path: entry.path
       }))
-  )
+  })
 }
 
 async function listNewCommitsWithStatus(token, fullName, branchName, fromCommit) {
@@ -509,6 +528,8 @@ export default {
   getUser,
   getUserAndOrgs,
   getPushPermission,
+  getRepository,
+  getRepositoryById,
   createRepo,
   listUserRepos,
   listRepoBranches,

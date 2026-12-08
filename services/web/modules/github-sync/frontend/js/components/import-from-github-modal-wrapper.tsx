@@ -225,6 +225,7 @@ function ImportFromGitHubModalContent({ handleHide }: { handleHide: () => void }
                       />
                     )}
 
+                    <p className="small">{t('github_branch_import_permission')}</p>
                     <div className="text-end">
                       <OLButton
                         variant="primary"

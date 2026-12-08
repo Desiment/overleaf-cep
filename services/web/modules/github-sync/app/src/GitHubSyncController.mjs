@@ -7,6 +7,8 @@ import Csrf from '../../../../app/src/infrastructure/Csrf.mjs'
 import GitHubSyncHandler from './GitHubSyncHandler.mjs'
 import TokenManager from './TokenManager.mjs'
 import api from './GitHubApiClient.mjs'
+import BranchProjectManager from './BranchProjectManager.mjs'
+import SyncStateManager from './SyncStateManager.mjs'
 import { doGitMerge, switchProjectBranch } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
@@ -233,6 +235,11 @@ async function changeBranch(req, res) {
   const { branchName } = req.body || {}
 
   try {
+    const current = await SyncStateManager.getProjectState(projectId)
+    if (current?.groupId) {
+      const targetProjectId = await BranchProjectManager.getOrImportBranch(userId, projectId, branchName)
+      return res.json({ projectId: targetProjectId.toString() })
+    }
     const state = await switchProjectBranch(userId, projectId, branchName)
     res.json(state)
   } catch (err) {
@@ -241,6 +248,16 @@ async function changeBranch(req, res) {
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId, userId }, 'Error changing GitHub sync branch')
     return res.status(errStatus).json({ message: err.message })
+  }
+}
+
+async function listProjectBranches(req, res) {
+  const { project_id: projectId } = req.params
+  const userId = SessionManager.getLoggedInUserId(req.session)
+  try {
+    res.json(await BranchProjectManager.getBranchesForUser(userId, projectId))
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message })
   }
 }
 
@@ -256,7 +273,7 @@ async function unlinkRepo(req, res) {
     const errStatus  = info?.status || 500
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId }, 'Error unlinking repo from project')
-    return res.status(errStatus).json({ message: err.message })
+    return res.status(err.status || errStatus).json({ message: err.message })
   }
   res.sendStatus(200)
 }
@@ -274,5 +291,6 @@ export default {
   getMergeOverview: expressify(getMergeOverview),
   gitMerge: expressify(gitMerge),
   changeBranch: expressify(changeBranch),
+  listProjectBranches: expressify(listProjectBranches),
   unlinkRepo: expressify(unlinkRepo),
 }

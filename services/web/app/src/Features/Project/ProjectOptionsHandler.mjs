@@ -5,6 +5,7 @@ import { db, ObjectId } from '../../infrastructure/mongodb.mjs'
 import Errors from '../Errors/Errors.js'
 import mongodb from 'mongodb-legacy'
 import OError from '@overleaf/o-error'
+import ProjectGroupHandler from './ProjectGroupHandler.mjs'
 
 const { ReturnDocument } = mongodb
 
@@ -26,6 +27,7 @@ const ProjectOptionsHandler = {
       return
     }
     compiler = ProjectOptionsHandler.normalizeCompiler(compiler)
+    projectId = await ProjectGroupHandler.getRootProjectId(projectId)
     const conditions = { _id: projectId }
     const update = { compiler }
     return Project.updateOne(conditions, update, {})
@@ -74,6 +76,7 @@ const ProjectOptionsHandler = {
     if (languageCode && !language) {
       throw new OError('invalid languageCode', { languageCode })
     }
+    projectId = await ProjectGroupHandler.getRootProjectId(projectId)
     const conditions = { _id: projectId }
     const update = { spellCheckLanguage: languageCode }
     return Project.updateOne(conditions, update, {})

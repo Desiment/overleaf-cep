@@ -81,6 +81,7 @@ const GitSyncMergeOverviewModal = ({
   } = useAsync()
 
   const canChangeBranch = Boolean(
+    !projectSyncState.hasIndependentBranches &&
     projectSyncState.isOwner &&
     isSuccess &&
     data &&

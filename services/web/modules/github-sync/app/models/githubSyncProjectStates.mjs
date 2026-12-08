@@ -1,16 +1,51 @@
-import mongoose from "../../../../app/src/infrastructure/Mongoose.mjs"
+import mongoose from '../../../../app/src/infrastructure/Mongoose.mjs'
 
 const { Schema } = mongoose
 const { ObjectId } = Schema
 
 export const GitHubSyncProjectStatesSchema = new Schema(
   {
-    projectId: { type: ObjectId, ref: 'Project', required: true, unique: true },
-    repoFullName: { type: String, required: true },
-    defaultBranchName: { type: String, default: null },
-    mergeStatus: { type: String, enum: ['clean', 'conflict', 'diverged'], default: 'clean' },
-    lastSyncCommit: { type: String, default: null },
-    lastSyncVersion: { type: Number, default: null },
+    projectId: {
+      type: ObjectId,
+      ref: 'Project',
+      required: true,
+      unique: true,
+    },
+    // Legacy connections store the repository name here. Grouped connections
+    // resolve it from their shared group instead.
+    repoFullName: {
+      type: String,
+      required() {
+        return this.groupId == null
+      },
+    },
+    groupId: { type: ObjectId, ref: 'GitHubSyncProjectGroups' },
+    defaultBranchName: {
+      type: String,
+      default: null,
+      required() {
+        return this.groupId != null
+      },
+    },
+    mergeStatus: {
+      type: String,
+      enum: ['clean', 'conflict', 'diverged'],
+      default: 'clean',
+    },
+    lastSyncCommit: {
+      type: String,
+      default: null,
+      required() {
+        return this.groupId != null
+      },
+    },
+    lastSyncVersion: {
+      type: Number,
+      default: null,
+      required() {
+        return this.groupId != null
+      },
+    },
     unmergedBranchName: { type: String, default: null },
     unmergedBranchHead: { type: String, default: null },
     conflictVersion: { type: Number, default: null },
@@ -18,7 +53,24 @@ export const GitHubSyncProjectStatesSchema = new Schema(
   { collection: 'githubSyncProjectStates', minimize: false }
 )
 
+GitHubSyncProjectStatesSchema.index(
+  { groupId: 1, defaultBranchName: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { groupId: { $type: 'objectId' } },
+  }
+)
+
+GitHubSyncProjectStatesSchema.index(
+  { projectId: 1 },
+  {
+    name: 'github_branch_project_id_unique',
+    unique: true,
+    partialFilterExpression: { groupId: { $type: 'objectId' } },
+  }
+)
+
 export const GitHubSyncProjectStates = mongoose.model(
   'GitHubSyncProjectStates',
-  GitHubSyncProjectStatesSchema,
+  GitHubSyncProjectStatesSchema
 )

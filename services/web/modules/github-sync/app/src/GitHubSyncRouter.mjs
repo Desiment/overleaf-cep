@@ -96,11 +96,19 @@ export default {
       GitHubSyncController.gitMerge
     )
 
-    // change the branch used by GitHub sync
+    // Navigation and discovery do not require a GitHub account or write access.
+    webRouter.get(
+      '/project/:project_id/github-sync/branches',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.listProjectBranches
+    )
+
+    // Navigate to independent storage for the branch; legacy links retain their switch.
     webRouter.post(
       '/project/:project_id/github-sync/branch',
       AuthenticationController.requireLogin(),
-      AuthorizationMiddleware.ensureUserCanWriteProjectContent,
+      AuthorizationMiddleware.ensureUserCanReadProject,
       GitHubSyncController.changeBranch
     )
 

@@ -90,6 +90,104 @@ describe('ProjectGetter', function () {
   })
 
   describe('getProject', function () {
+    it('preserves nested shared projections and projection operators', async ctx => {
+      ctx.db.projects.findOne
+        .onFirstCall()
+        .resolves({
+          githubSyncRootProjectId: new ObjectId(),
+          tokens: { readOnly: 'stale' },
+        })
+      ctx.db.projects.findOne
+        .onSecondCall()
+        .resolves({
+          tokens: { readOnly: 'root-token' },
+          collaberator_refs: ['member'],
+        })
+      const projection = {
+        'tokens.readOnly': 1,
+        collaberator_refs: { $slice: 1 },
+      }
+      const loaded = await ctx.ProjectGetter.promises.getProject(
+        ctx.projectIdStr,
+        projection
+      )
+      expect(ctx.db.projects.findOne.secondCall.args[1].projection).toEqual({
+        ...projection,
+        githubSyncRootProjectId: 1,
+      })
+      expect(loaded.tokens).toEqual({ readOnly: 'root-token' })
+      expect(loaded).not.toHaveProperty('githubSyncRootProjectId')
+    })
+
+    it('reads current root access and settings but preserves branch content', async ctx => {
+      const rootId = new ObjectId()
+      const branch = {
+        _id: ctx.project._id,
+        githubSyncRootProjectId: rootId,
+        collaberator_refs: ['stale'],
+        rootDoc_id: 'branch-doc',
+        rootFolder: [{ name: 'branch-files' }],
+        overleaf: { history: { id: 'branch-history' } },
+      }
+      let root = {
+        _id: rootId,
+        owner_ref: ctx.userId,
+        collaberator_refs: ['member'],
+        compiler: 'xelatex',
+        spellCheckLanguage: 'ru',
+      }
+      ctx.db.projects.findOne.callsFake(async query =>
+        query._id.equals(rootId) ? root : branch
+      )
+      const loaded = await ctx.ProjectGetter.promises.getProject(
+        ctx.projectIdStr
+      )
+      expect(loaded).toMatchObject({
+        compiler: 'xelatex',
+        spellCheckLanguage: 'ru',
+        collaberator_refs: ['member'],
+        rootDoc_id: 'branch-doc',
+        rootFolder: branch.rootFolder,
+        overleaf: branch.overleaf,
+      })
+      expect(loaded._id.toString()).toBe(ctx.projectIdStr)
+      root = { ...root, collaberator_refs: [] }
+      expect(
+        (await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr))
+          .collaberator_refs
+      ).toEqual([])
+      expect(branch.collaberator_refs).toEqual(['stale'])
+    })
+
+    it('removes stale branch access when the root field is absent', async ctx => {
+      ctx.db.projects.findOne
+        .onFirstCall()
+        .resolves({
+          _id: ctx.project._id,
+          githubSyncRootProjectId: new ObjectId(),
+          readOnly_refs: ['stale'],
+        })
+      ctx.db.projects.findOne.onSecondCall().resolves({})
+      const loaded = await ctx.ProjectGetter.promises.getProject(
+        ctx.projectIdStr,
+        { readOnly_refs: 1 }
+      )
+      expect(loaded).not.toHaveProperty('readOnly_refs')
+      expect(loaded).not.toHaveProperty('githubSyncRootProjectId')
+    })
+
+    it('fails closed when the root is missing', async ctx => {
+      ctx.db.projects.findOne
+        .onFirstCall()
+        .resolves({ githubSyncRootProjectId: new ObjectId() })
+      ctx.db.projects.findOne.onSecondCall().resolves(null)
+      await expect(
+        ctx.ProjectGetter.promises.getProject(ctx.projectIdStr, {
+          owner_ref: 1,
+        })
+      ).to.be.rejectedWith('root project not found')
+    })
+
     describe('without projection', function () {
       describe('with project id', function () {
         beforeEach(async function (ctx) {
@@ -221,8 +319,29 @@ describe('ProjectGetter', function () {
       ctx.projectTokenRW = { _id: 'mock-token-rw-projects' }
       ctx.projectTokenRO = { _id: 'mock-token-ro-projects' }
       ctx.Project.find
-        .withArgs({ owner_ref: ctx.userId }, ctx.fields)
+        .withArgs(
+          {
+            owner_ref: ctx.userId,
+            githubSyncRootProjectId: { $exists: false },
+          },
+          ctx.fields
+        )
         .returns({ exec: sinon.stub().resolves([ctx.projectOwned]) })
+    })
+
+    it('should exclude internal GitHub branch projects from the owner list', async function (ctx) {
+      await ctx.ProjectGetter.promises.findAllUsersProjects(
+        ctx.userId,
+        ctx.fields
+      )
+      sinon.assert.calledWith(
+        ctx.Project.find,
+        {
+          owner_ref: ctx.userId,
+          githubSyncRootProjectId: { $exists: false },
+        },
+        ctx.fields
+      )
     })
 
     it('should return a promise with all the projects', async function (ctx) {

@@ -12,6 +12,7 @@ export type GitSyncModalStatus =
   | 'show-conflict'
 
 export type ProjectSyncState = {
+  hasIndependentBranches?: boolean
   mergeStatus: 'clean' | 'conflict' | 'diverged' | 'need-export' | 'need-permission'
   repoFullName: string
   defaultBranchName: string

@@ -40,6 +40,12 @@ async function switchProjectBranchWithoutLock(userId, projectId, branchName) {
   const projectSyncState = await SyncStateManager.getProjectState(projectId)
   if (!projectSyncState) throw createSyncStateError('GitHub is not linked to this project', 404)
 
+  // The legacy switch replaces files in place. Never use it on a branch-local
+  // project; navigation to the separate project is implemented in stage 2.
+  if (projectSyncState.groupId) {
+    throw createSyncStateError('Navigation between independent GitHub branches is not available yet', 409)
+  }
+
   const { owner_ref: ownerRef } = await ProjectGetter.promises.getProject(
     projectId,
     { owner_ref: 1 },

@@ -85,6 +85,7 @@ const GitSyncExportModal = ({
   return (
     <>
       <OLModalBody>
+        <p className="small">{t('github_branch_import_permission')}</p>
         <h4>{t('export_project_to_github')}</h4>
         <p>{t('project_not_linked_to_github')}</p>
 
