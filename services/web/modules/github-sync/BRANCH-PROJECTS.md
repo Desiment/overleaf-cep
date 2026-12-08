@@ -1,10 +1,11 @@
-# Independent GitHub branches — stages 1 and 2
+# Independent GitHub branches — stages 1–3
 
 ## Scope
 
 These stages provide independent branch storage, editor branch navigation,
-shared membership/authorization, and shared compiler/spelling settings. They do
-**not** implement the new Sync pause/resume protocol, branch-protection policy,
+shared membership/authorization, shared compiler/spelling settings, and a
+branch-local write pause around Sync using ordinary ShareJS reconnection. They
+do **not** implement the revised Sync/comment algorithm, branch-protection policy,
 or submodules. Historical checkmarks in the requirements are not test results.
 
 New imports and exports use this model. Existing connections are left unchanged;
@@ -90,6 +91,35 @@ This is not a durable event outbox: publication failures still require attention
 Navigation requires a signed-in user. Anonymous sharing-link navigation is not
 implemented. Existing anonymous links continue to enter the root project.
 
+## Stage 3: reuse ordinary disconnect/reconnect
+
+The existing `gitSync` lock serializes Sync for a storage project. Inside that
+lock, Sync calls the private document-updater `write-pause` endpoint. This sets
+a flag alongside the existing pending-project-updates queue, drains accepted
+operations using `processOutstandingUpdatesWithLock`, and flushes loaded documents.
+Real-time checks the flag atomically when enqueueing an operation. While paused,
+it disconnects without acknowledging that operation or emitting an OT error.
+The client's normal inflight/pending queues remain intact.
+
+The branch-only `githubSync:pause` event disconnects other connected clients.
+Project joins return 503 while paused; real-time translates this into the existing
+`retry` response. Project-authorized mutating HTTP requests also return 503 for
+the paused storage project. Internal Sync calls can still update documents.
+Other branch projects have different queues and remain available.
+
+Sync's existing UpdateMerger → setDocument path produces versioned OT operations.
+The pause is removed in `finally`. The ordinary connection retry then rejoins
+the project/documents, calls `catchUp`, and flushes remaining local operations.
+There is no page reload, new client queue, custom reconciliation, or extra ack
+protocol. Existing reconnect/OT guarantees and limitations apply. Local operations
+sent only after resuming are not part of the Sync snapshot just published.
+
+This is the happy path, not crash recovery. The pause has no automatic expiry;
+if the Sync process dies before cleanup, an operator must inspect the operation
+and clear the pause via the private DELETE `write-pause` endpoint before resuming.
+HTTP requests already executing when the pause begins are not drained by this
+mechanism. Deleted/renamed documents and discussion preservation belong to stage 4.
+
 ## Deliberate interim restrictions
 
 - The legacy in-place branch-switch service refuses grouped connections. Legacy
@@ -106,9 +136,10 @@ implemented. Existing anonymous links continue to enter the root project.
 - There is no crash recovery or multi-service transaction. A failure after project
   creation can leave an unregistered project/group for manual inspection. The
   operation reports failure; it must not be blindly retried as if it succeeded.
-- Existing Sync behavior is otherwise unchanged. These stages do not claim that
-  concurrent editing during Sync or comment anchors across incoming edits are
-  fixed. Returning to a materialized branch does not edit its documents at all.
+- The merge algorithm and comment handling are otherwise unchanged. Stage 3
+  reuses ordinary reconnection for buffered document edits; it does not claim
+  full comment preservation across every incoming file change. Returning to a
+  materialized branch does not edit its documents at all.
 
 ## Verification
 
@@ -146,6 +177,8 @@ instance. Deployment remains a separate approved operation.
    see `tools/migrations/README.md`. Container startup normally runs pending
    migrations. Confirm the new migration ran and inspect all four new indexes
    before allowing branch imports. No existing records are rewritten.
+   Stage 3 requires the updated web, real-time, and document-updater services
+   together; the private write-pause endpoints and queue gate must all be present.
 3. Use a disposable repository with two plain-file branches and no submodules.
    Import as the owner. Invite a second Overleaf user who has no GitHub account.
    Confirm that user can list and first-open the other branch. Concurrent first
@@ -161,6 +194,10 @@ instance. Deployment remains a separate approved operation.
 6. Interrupt the editing browser's connection with a buffered edit. A branch
    change must stay in the current editor and preserve that edit. Repeat while
    an import request is in flight. Restore connectivity and verify the edit saves.
+   For stage 3, run Sync with two tabs on the same branch and local buffered edits.
+   Confirm temporary disconnection, automatic rejoin without page reload, and
+   retention of those edits after incoming GitHub changes. Another branch must
+   remain editable. This uses the existing recovery path, not a new protocol.
 7. Revoke/disconnect the owner GitHub token. Local branches must still open;
    new remote imports must fail without affecting local work. Test that a Sync
    initiated by another user never publishes using the owner's credentials.

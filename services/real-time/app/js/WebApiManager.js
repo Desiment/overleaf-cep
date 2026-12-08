@@ -42,6 +42,8 @@ async function joinProject(projectId, user) {
         throw new NotAuthorizedError()
       } else if (error.response.status === 404) {
         throw new CodedError('project not found', 'ProjectNotFound')
+      } else if (error.response.status === 503) {
+        throw new CodedError('retry', 'ProjectTemporarilyUnavailable')
       }
       throw new WebApiRequestFailedError(error.response.status)
     }

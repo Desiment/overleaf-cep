@@ -548,6 +548,12 @@ export default WebsocketController = {
           docId,
           update,
           function (error) {
+            if (error?.code === 'PROJECT_SYNC_PAUSED') {
+              // No ack and no OT error: retain the client's inflight/pending
+              // operations for the existing reconnect/catchUp mechanism.
+              client.disconnect()
+              return
+            }
             if ((error && error.message) === 'update is too large') {
               metrics.inc('update_too_large')
               const { updateSize } = error.info

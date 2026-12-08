@@ -176,6 +176,12 @@ app.delete(
 
 app.post('/project/:project_id/block', HttpController.blockProject)
 app.post('/project/:project_id/unblock', HttpController.unblockProject)
+app.post('/project/:project_id/write-pause', HttpController.pauseProjectWrites)
+app.delete(
+  '/project/:project_id/write-pause',
+  HttpController.resumeProjectWrites
+)
+app.get('/project/:project_id/write-pause', HttpController.getProjectWritePause)
 
 app.get('/flush_queued_projects', HttpController.flushQueuedProjects)
 

@@ -1,4 +1,5 @@
 import ProjectDeleter from '../Project/ProjectDeleter.mjs'
+import DocumentUpdaterHandler from '../DocumentUpdater/DocumentUpdaterHandler.mjs'
 import EditorController from './EditorController.mjs'
 import ProjectGetter from '../Project/ProjectGetter.mjs'
 import AuthorizationManager from '../Authorization/AuthorizationManager.mjs'
@@ -57,6 +58,9 @@ async function joinProject(req, res, next) {
     fallbackSchema: joinProjectFallbackSchema,
   })
   const projectId = params.Project_id
+  if (await DocumentUpdaterHandler.promises.isProjectWritePaused(projectId)) {
+    return res.sendStatus(503)
+  }
   let userId = body.userId
   if (userId === 'anonymous-user') {
     userId = null

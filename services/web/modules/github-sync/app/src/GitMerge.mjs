@@ -20,7 +20,23 @@ export async function doGitMerge(userId, projectId, message, claimConflictIsReso
   return await SyncLockManager.promises.runWithLock(
     'gitSync',
     projectId,
-    () => doGitMergeWithoutLock(userId, projectId, message, claimConflictIsResolved)
+    async () => {
+      try {
+        await DocumentUpdaterHandler.promises.pauseProjectWrites(projectId)
+        const { default: EditorRealTimeController } = await import(
+          '../../../../app/src/Features/Editor/EditorRealTimeController.mjs'
+        )
+        await EditorRealTimeController.emitToRoom(projectId, 'githubSync:pause')
+        return await doGitMergeWithoutLock(
+          userId,
+          projectId,
+          message,
+          claimConflictIsResolved
+        )
+      } finally {
+        await DocumentUpdaterHandler.promises.resumeProjectWrites(projectId)
+      }
+    }
   )
 }
 

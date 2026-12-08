@@ -336,6 +336,30 @@ async function unblockProject(projectId) {
   return body.wasBlocked
 }
 
+async function pauseProjectWrites(projectId) {
+  await fetchNothing(`${BASE_URL}/project/${projectId}/write-pause`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+}
+
+async function resumeProjectWrites(projectId) {
+  await fetchNothing(`${BASE_URL}/project/${projectId}/write-pause`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+}
+
+async function isProjectWritePaused(projectId) {
+  const { paused } = await fetchJson(
+    `${BASE_URL}/project/${projectId}/write-pause`,
+    {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }
+  )
+  return paused
+}
+
 async function updateProjectStructure(
   projectId,
   projectHistoryId,
@@ -531,6 +555,9 @@ const DocumentUpdaterHandler = {
   resyncProjectHistory,
   blockProject,
   unblockProject,
+  pauseProjectWrites,
+  resumeProjectWrites,
+  isProjectWritePaused,
   updateProjectStructure,
 }
 
