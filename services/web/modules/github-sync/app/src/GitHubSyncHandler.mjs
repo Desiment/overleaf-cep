@@ -10,7 +10,8 @@ import HistoryManager from './HistoryManager.mjs'
 import TokenManager from './TokenManager.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
-import { InvalidTokenError, NotFoundError } from './GitSyncErrors.mjs'
+import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
+import { sameFiles, snapshotHashes } from './SnapshotFiles.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -54,30 +55,10 @@ async function getProjectState(userId, projectId) {
     pss.isOwner = false
     logger.error({ err, userId, projectId }, 'failed to get project owner')
   }
-  let canPush
-  try {
-    const token = await TokenManager.getUserToken(userId)
-    canPush = await api.getPushPermission(token, pss.repoFullName)
-  } catch (err) {
-    if ((err instanceof NotFoundError) ||
-        (err instanceof PermissionDeniedError)
-    ) canPush = false
-    else throw err
-  }
-  if (!canPush) {
-    pss.mergeStatus = 'need-permission'
-    // send owner's email to collaborator
-    // send nothing to the owner
-    try {
-      const { owner_ref } = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
-      if (owner_ref.toString() !== userId) {
-        pss.ownerEmail = await UserGetter.promises.getUserEmail(owner_ref)
-      }
-    } catch (err) {
-      logger.error({ err, userId }, "failed get user email")
-      pss.ownerEmail = 'nobody@nowhere'
-    }
-  }
+  const token = await TokenManager.getUserToken(userId)
+  // Verify read access. Lack of push access still permits receive-only Sync.
+  const repository = await api.getRepository(token, pss.repoFullName)
+  pss.canPush = repository.permissions?.push === true
   return pss
 }
 
@@ -122,7 +103,11 @@ async function getMergeOverview(userId, projectId) {
 
   const token = await TokenManager.getUserToken(userId)
   const currentVersion = await HistoryManager.latestVersion(projectId.toString())
-  const isProjectUpdated = currentVersion !== lastSyncVersion
+  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
+  const blobs = await api.listBlobsAtCommit(token, repoFullName, lastSyncCommit)
+  const isProjectUpdated = !sameFiles(
+    snapshotHashes(snapshot), Object.fromEntries(blobs.map(({ path, sha }) => [path, sha]))
+  )
   try {
     const commitsAndStatus = await api.listNewCommitsWithStatus(token, repoFullName, defaultBranchName, lastSyncCommit)
     if(commitsAndStatus.diverged) {

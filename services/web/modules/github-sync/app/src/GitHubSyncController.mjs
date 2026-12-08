@@ -261,6 +261,23 @@ async function listProjectBranches(req, res) {
   }
 }
 
+async function listArchivedDocuments(req, res) {
+  const { listDocuments } = await import('./DocumentArchive.mjs')
+  res.json({ documents: await listDocuments(req.params.project_id) })
+}
+
+async function getArchivedDocument(req, res) {
+  const { project_id: projectId, doc_id: docId } = req.params
+  if (!/^[a-f0-9]{24}$/i.test(docId)) return res.sendStatus(400)
+  const { getDocument } = await import('./DocumentArchive.mjs')
+  try {
+    res.json(await getDocument(projectId, docId))
+  } catch (err) {
+    if (err.status === 404) return res.sendStatus(404)
+    throw err
+  }
+}
+
 // Unlink user's Git server account
 async function unlinkRepo(req, res) {
   const { project_id: projectId } = req.params
@@ -292,5 +309,7 @@ export default {
   gitMerge: expressify(gitMerge),
   changeBranch: expressify(changeBranch),
   listProjectBranches: expressify(listProjectBranches),
+  listArchivedDocuments: expressify(listArchivedDocuments),
+  getArchivedDocument: expressify(getArchivedDocument),
   unlinkRepo: expressify(unlinkRepo),
 }

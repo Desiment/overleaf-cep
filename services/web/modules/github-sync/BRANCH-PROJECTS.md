@@ -1,12 +1,13 @@
-# Independent GitHub branches — stages 1–3
+# Independent GitHub branches — stages 1–4
 
 ## Scope
 
 These stages provide independent branch storage, editor branch navigation,
 shared membership/authorization, shared compiler/spelling settings, and a
-branch-local write pause around Sync using ordinary ShareJS reconnection. They
-do **not** implement the revised Sync/comment algorithm, branch-protection policy,
-or submodules. Historical checkmarks in the requirements are not test results.
+branch-local write pause around Sync using ordinary ShareJS reconnection, and
+the stage-4 happy-path file/discussion integration described below. They do
+**not** implement branch-protection policy or submodules. Historical checkmarks
+in the requirements are not test results.
 
 New imports and exports use this model. Existing connections are left unchanged;
 there is no automatic migration or merging of independent projects.
@@ -118,7 +119,60 @@ This is the happy path, not crash recovery. The pause has no automatic expiry;
 if the Sync process dies before cleanup, an operator must inspect the operation
 and clear the pause via the private DELETE `write-pause` endpoint before resuming.
 HTTP requests already executing when the pause begins are not drained by this
-mechanism. Deleted/renamed documents and discussion preservation belong to stage 4.
+mechanism.
+
+## Stage 4: content Sync and branch-local discussions
+
+`SnapshotFiles` compares only exported file contents and paths with Git blob
+hashes, including empty text files. History versions, comment ranges, messages,
+and discussion statuses do not count as Git changes. Identical local/remote
+snapshots do not create a commit or update documents. Outgoing changes are read
+from the paused history snapshot; a successful local-only publication does not
+re-import that snapshot into Overleaf.
+
+The existing GitHub merge mechanism is retained by explicit user decision:
+create a temporary branch, merge it into the target, delete it after success,
+or leave it for manual conflict resolution. A conflicting merge leaves the local
+documents untouched. Stage 4 does not add a different conflict-resolution UI.
+This temporary branch is an approved exception to the earlier wording of
+`sync::06` in the requirements documents.
+
+`ProjectSnapshotApplier` applies incoming and merged contents through existing
+editor operations. GitHub's compare result supplies established renames; these
+move/rename the same entity before applying text edits. Existing documents use
+`setDocument` and normal diff/OT transformation in both ShareJS and history-OT.
+Unchanged documents are skipped. No discussion data is imported from GitHub or
+another branch. An unidentified delete/add pair involving a discussed document
+stops rather than silently guessing its identity. Rename detection is limited to
+the GitHub compare result; large or ambiguous rename sets are not a new inference
+project in this stage.
+
+Deletion uses the normal editor soft-delete path. GitHub doc-to-binary replacements
+first soft-delete the previous document, preserving it in docstore with its ID,
+text and ranges. A later file at that path receives a new ID. The branch selector
+offers a read-only archive listing deleted documents, their source, discussion
+anchors, messages, authors and statuses. Its GET endpoints require login and
+project read access, not a GitHub token. Opening the archive does not join the
+document updater, restore the tree entry or attach threads to a new document.
+The archive uses existing docstore retention; no separate permanent backup or
+restore workflow is introduced.
+
+Users who can edit the Overleaf project and read GitHub but cannot push can run
+receive-only Sync. Compatible local/remote changes are merged locally with
+`git merge-file` (already installed in the CE image), without any GitHub writes.
+Binary and incompatible edits stop before local application. After receiving,
+`lastSyncCommit` identifies the received remote baseline; `lastSyncVersion` is
+the processed local history snapshot, not proof of publication. Content comparison
+against that remote SHA keeps local changes pending and lets a later writer
+publish them. Final branch-protection enforcement remains out of scope.
+
+During the pause, HTTP discussion writes still receive 503. New-comment/reply
+forms retain their input on errors; message editing now also retains its draft
+until a successful save. The user can retry after reconnect. History-OT discussion
+operations use its ordinary queue. Thread data reloads on ordinary reconnect to
+show saved messages/status events missed while disconnected. There is no new HTTP
+retry queue, acknowledgement protocol, or crash-recovery mechanism; existing
+in-flight request/reconnect limitations still apply.
 
 ## Deliberate interim restrictions
 
@@ -136,10 +190,10 @@ mechanism. Deleted/renamed documents and discussion preservation belong to stage
 - There is no crash recovery or multi-service transaction. A failure after project
   creation can leave an unregistered project/group for manual inspection. The
   operation reports failure; it must not be blindly retried as if it succeeded.
-- The merge algorithm and comment handling are otherwise unchanged. Stage 3
-  reuses ordinary reconnection for buffered document edits; it does not claim
-  full comment preservation across every incoming file change. Returning to a
-  materialized branch does not edit its documents at all.
+- Stage 4 covers ordinary receive/publish/compatible merge, established renames,
+  soft deletions and type replacements. Full recovery after partial application,
+  rewritten Git history, and complex rename collisions are not certified here.
+  Returning to a materialized branch does not edit its documents at all.
 
 ## Verification
 
@@ -162,6 +216,28 @@ invitation lookup, shared event fanout, deletion guards, and legacy protection.
 Frontend tests cover selection without GitHub auth and buffered edits before and
 during import. Persistence and external services are mocked; frontend tests use
 JSDOM. They do not certify multi-service durability or live UI behavior.
+
+Stage-4 verification (2026-12-08; no new test files):
+
+- GitHub module and existing UpdateMerger unit checks: **72 passed**.
+- Existing branch navigation, editor comments and reconnect frontend checks:
+  **43 passed**.
+- Existing editor-core comment/range and text-diff checks: **57 passed**;
+  ranges-tracker checks: **15 passed**.
+- One-off happy-path smoke checks passed for content/noop detection, receive,
+  same-ID rename/move, editor deletion calls, publication without re-import,
+  temporary-branch merge, receive-only merge followed by publication, and archive
+  reading. External APIs/editor storage were mocked; local `git merge-file` and
+  the archive's existing history-OT range conversion were executed directly.
+- Frontend TypeScript check: **197 diagnostics**. This includes a nullable `data`
+  diagnostic on the new receive-only pending-changes condition in
+  `git-sync-merge-overview-modal.tsx`. Check failures were reported and left
+  unchanged as requested. This is not a clean TypeScript build.
+- JavaScript syntax, locale JSON parsing and `git diff --check` passed.
+
+These checks do not replace the two-user live GitHub/browser verification in
+stage 5, especially archive rendering, rejected message draft retention, and
+comment anchors after reconnect. No migration or deployment was performed.
 
 ## Production rollout gate (not executed by this change)
 

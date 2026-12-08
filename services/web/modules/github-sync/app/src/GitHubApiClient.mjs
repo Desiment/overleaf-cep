@@ -509,7 +509,7 @@ function compareCommits(token, repoFullName, from, to) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/compare/${from}...${to}`, {
     headers: buildHeaders(token),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  }, 'compareCommits').then(r => { r.files || [] })
+  }, 'compareCommits').then(r => r.files || [])
 }
 
 // zip

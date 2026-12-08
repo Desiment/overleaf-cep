@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { debugConsole } from '@/utils/debugging'
-import { postJSON } from '@/infrastructure/fetch-json'
+import { postJSON, FetchError } from '@/infrastructure/fetch-json'
 import useAsync from '@/shared/hooks/use-async'
 import clientId from '@/utils/client-id'
 import {
@@ -110,7 +110,11 @@ const GitSyncMergeModal = ({
       {error && (
         <Notification
           type="error"
-          content={t('generic_something_went_wrong')}
+          content={
+            (error instanceof FetchError && error.data?.message) ||
+            error.message ||
+            t('generic_something_went_wrong')
+          }
         />
       )}
 

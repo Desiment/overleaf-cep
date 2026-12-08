@@ -92,6 +92,19 @@ async function _mergeUpdate(userId, projectId, path, fsPath, source) {
   const fileType = await _determineFileType(projectId, path, fsPath)
 
   if (fileType === 'file') {
+    // GitHub type replacements keep the old document and its ranges in the
+    // ordinary deleted-doc store, rather than only removing it from the tree.
+    if (
+      source === 'github' &&
+      (await _findExistingFileType(projectId, path)) === 'doc'
+    ) {
+      await EditorController.promises.deleteEntityWithPath(
+        projectId,
+        path,
+        source,
+        userId
+      )
+    }
     const { file, folder } = await _processFile(
       projectId,
       fsPath,

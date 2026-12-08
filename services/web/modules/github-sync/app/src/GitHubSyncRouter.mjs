@@ -98,6 +98,18 @@ export default {
 
     // Navigation and discovery do not require a GitHub account or write access.
     webRouter.get(
+      '/project/:project_id/github-sync/archive',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.listArchivedDocuments
+    )
+    webRouter.get(
+      '/project/:project_id/github-sync/archive/:doc_id',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getArchivedDocument
+    )
+    webRouter.get(
       '/project/:project_id/github-sync/branches',
       AuthenticationController.requireLogin(),
       AuthorizationMiddleware.ensureUserCanReadProject,

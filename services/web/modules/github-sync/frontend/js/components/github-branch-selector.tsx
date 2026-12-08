@@ -7,6 +7,7 @@ import OLFormSelect from '@/shared/components/ol/ol-form-select'
 import OLFormLabel from '@/shared/components/ol/ol-form-label'
 import Notification from '@/shared/components/notification'
 import { navigateToBranch } from '../branch-navigation'
+import GitHubDocumentArchive from './github-document-archive'
 
 type Branches = {
   linked: boolean
@@ -112,6 +113,9 @@ export default function GitHubBranchSelector({
               content={t('github_branches_local_only')}
             />
           )}
+          <div className="mt-2">
+            <GitHubDocumentArchive projectId={projectId} />
+          </div>
         </>
       )}
       {error && <Notification type="error" content={error} />}

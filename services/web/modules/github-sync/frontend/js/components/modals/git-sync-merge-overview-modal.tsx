@@ -284,7 +284,14 @@ const GitSyncMergeOverviewModal = ({
               </>
             )}
 
-            {data.isProjectUpdated && (
+            {projectSyncState.canPush === false && (
+              <Notification type="info" content={t('github_receive_only')} />
+            )}
+            {projectSyncState.canPush === false && data.isProjectUpdated && (
+              <p>{t('github_local_changes_pending')}</p>
+            )}
+
+            {data.isProjectUpdated && projectSyncState.canPush !== false && (
               <>
                 <hr />
                 <OLForm>
