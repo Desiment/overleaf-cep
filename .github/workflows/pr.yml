@@ -35,8 +35,11 @@ jobs:
         env:
           TEST_NAME_PATTERN: DocumentManager
         run: yarn workspace @overleaf/document-updater test:unit
-      - name: Authentication unit tests
-        run: yarn workspace @overleaf/web test:unit --run test/unit/src/Authentication/AuthenticationManager.test.mjs
+      - name: Authentication and frontend translation tests
+        run: >-
+          yarn workspace @overleaf/web test:unit --run
+          test/unit/src/Authentication/AuthenticationManager.test.mjs
+          modules/github-sync/test/unit/FrontendTranslations.test.mjs
       - name: Password settings browser validation test
         run: >-
           yarn workspace @overleaf/web exec mocha --timeout 5000 --exit
