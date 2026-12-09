@@ -843,6 +843,31 @@ async function blockProject(req, res) {
   res.json({ blocked })
 }
 
+async function pauseProjectWrites(req, res) {
+  const UpdateManager = require('./UpdateManager')
+  const { params } = parseReq(req, z.object({ params: projectParamsSchema }))
+  const projectId = params.project_id
+  await RedisManager.promises.pauseProjectWrites(projectId)
+  // Drain the ordinary queue before flushing. New client operations are left
+  // unacknowledged at real-time and will use the normal reconnect path.
+  await UpdateManager.promises.processOutstandingUpdatesWithLock(projectId)
+  await ProjectManager.promises.flushProjectWithLocks(projectId)
+  res.sendStatus(204)
+}
+
+async function resumeProjectWrites(req, res) {
+  const { params } = parseReq(req, z.object({ params: projectParamsSchema }))
+  await RedisManager.promises.resumeProjectWrites(params.project_id)
+  res.sendStatus(204)
+}
+
+async function getProjectWritePause(req, res) {
+  const { params } = parseReq(req, z.object({ params: projectParamsSchema }))
+  res.json({
+    paused: await RedisManager.promises.isProjectWritePaused(params.project_id),
+  })
+}
+
 /**
  * Unblock a project
  */
@@ -875,6 +900,9 @@ module.exports = {
   resyncProjectHistory: expressify(resyncProjectHistory),
   flushQueuedProjects: expressify(flushQueuedProjects),
   blockProject: expressify(blockProject),
+  pauseProjectWrites: expressify(pauseProjectWrites),
+  resumeProjectWrites: expressify(resumeProjectWrites),
+  getProjectWritePause: expressify(getProjectWritePause),
   unblockProject: expressify(unblockProject),
   getComment: expressify(getComment),
 }

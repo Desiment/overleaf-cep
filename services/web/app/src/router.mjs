@@ -7,6 +7,7 @@ import ProjectListController from './Features/Project/ProjectListController.mjs'
 import SpellingController from './Features/Spelling/SpellingController.mjs'
 import EditorRouter from './Features/Editor/EditorRouter.mjs'
 import Settings from '@overleaf/settings'
+import ProjectGroupMiddleware from './Features/Project/ProjectGroupMiddleware.mjs'
 import TpdsController from './Features/ThirdPartyDataStore/TpdsController.mjs'
 import SubscriptionRouter from './Features/Subscription/SubscriptionRouter.mjs'
 import UploadsRouter from './Features/Uploads/UploadsRouter.mjs'
@@ -618,6 +619,7 @@ async function initialize(webRouter, privateApiRouter, publicApiRouter) {
   )
   webRouter.post(
     '/project/:Project_id/settings/admin',
+    ProjectGroupMiddleware.useRootProject,
     AuthenticationController.requireLogin(),
     AuthorizationMiddleware.ensureUserCanAdminProject,
     ProjectController.updateProjectAdminSettings

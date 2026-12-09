@@ -209,7 +209,7 @@ async function setCollaboratorInfo(req, res, next) {
       {},
       auditInfo
     )
-    EditorRealTimeController.emitToRoom(
+    await EditorRealTimeController.emitToRoom(
       projectId,
       'project:collaboratorAccessLevel:changed',
       { userId }
@@ -521,7 +521,7 @@ async function grantAccessRequest(req, res) {
     )
   }
 
-  EditorRealTimeController.emitToRoom(
+  await EditorRealTimeController.emitToRoom(
     projectId,
     'project:collaboratorAccessLevel:changed',
     { userId: requesterId }
@@ -616,7 +616,7 @@ async function _notifyOwnerOfAccessRequest(
 
 async function _removeUserIdFromProject(projectId, userId) {
   await CollaboratorsHandler.promises.removeUserFromProject(projectId, userId)
-  EditorRealTimeController.emitToRoom(
+  await EditorRealTimeController.emitToRoom(
     projectId,
     'userRemovedFromProject',
     userId

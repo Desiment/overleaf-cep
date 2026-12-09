@@ -6,6 +6,7 @@ import { RateLimiter } from '../../infrastructure/RateLimiter.mjs'
 import RateLimiterMiddleware from '../Security/RateLimiterMiddleware.mjs'
 import AnalyticsRegistrationSourceMiddleware from '../Analytics/AnalyticsRegistrationSourceMiddleware.mjs'
 import SplitTestMiddleware from '../SplitTests/SplitTestMiddleware.mjs'
+import ProjectGroupMiddleware from '../Project/ProjectGroupMiddleware.mjs'
 
 const rateLimiters = {
   inviteToProjectByProjectId: new RateLimiter(
@@ -43,7 +44,20 @@ const rateLimiters = {
 }
 
 export default {
-  apply(webRouter) {
+  apply(router) {
+    // Every route in this router manages shared members, invitations or tokens.
+    // Resolve the root before authorization; file/editor routes are unaffected.
+    const webRouter = Object.fromEntries(
+      ['get', 'post', 'put', 'delete'].map(method => [
+        method,
+        (path, ...handlers) =>
+          router[method](
+            path,
+            ProjectGroupMiddleware.useRootProject,
+            ...handlers
+          ),
+      ])
+    )
     webRouter.post(
       '/project/:Project_id/leave',
       AuthenticationController.requireLogin(),

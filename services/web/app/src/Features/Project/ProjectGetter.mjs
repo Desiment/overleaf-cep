@@ -7,6 +7,10 @@ import { DeletedProject } from '../../models/DeletedProject.mjs'
 import { callbackifyAll } from '@overleaf/promise-utils'
 import ProjectEntityMongoUpdateHandler from './ProjectEntityMongoUpdateHandler.mjs'
 import CollaboratorsGetter from '../Collaborators/CollaboratorsGetter.mjs'
+import ProjectGroupHandler, {
+  sharedFieldsInProjection,
+  isInclusiveProjection,
+} from './ProjectGroupHandler.mjs'
 
 const { normalizeQuery } = Mongo
 
@@ -42,7 +46,33 @@ const ProjectGetter = {
 
     let project
     try {
-      project = await db.projects.findOne(query, { projection })
+      const sharedFields = sharedFieldsInProjection(projection)
+      const inclusive = isInclusiveProjection(projection)
+      const needsMarker =
+        sharedFields.length > 0 && Object.keys(projection).length > 0
+      const queryProjection = { ...projection }
+      if (needsMarker) {
+        if (inclusive) queryProjection.githubSyncRootProjectId = 1
+        else delete queryProjection.githubSyncRootProjectId
+      }
+      project = await db.projects.findOne(query, {
+        projection: queryProjection,
+      })
+      project = await ProjectGroupHandler.applySharedFields(
+        project,
+        sharedFields,
+        projection
+      )
+      if (
+        project &&
+        needsMarker &&
+        (inclusive
+          ? !projection.githubSyncRootProjectId
+          : projection.githubSyncRootProjectId === 0 ||
+            projection.githubSyncRootProjectId === false)
+      ) {
+        delete project.githubSyncRootProjectId
+      }
     } catch (error) {
       OError.tag(error, 'error getting project', {
         query,
@@ -72,7 +102,7 @@ const ProjectGetter = {
    */
   async findAllUsersProjects(userId, fields) {
     const ownedProjects = await Project.find(
-      { owner_ref: userId },
+      { owner_ref: userId, githubSyncRootProjectId: { $exists: false } },
       fields
     ).exec()
 

@@ -1,0 +1,107 @@
+import { expect } from 'chai'
+import sinon from 'sinon'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import * as editorManager from '@/features/ide-react/context/editor-manager-context'
+import * as fetchJSON from '@/infrastructure/fetch-json'
+import * as navigation from '../../frontend/js/branch-navigation'
+import GitHubBranchSelector from '../../frontend/js/components/github-branch-selector'
+
+describe('GitHubBranchSelector', function () {
+  beforeEach(function () {
+    sinon.stub(editorManager, 'useEditorManagerContext').returns({
+      openDocs: {
+        awaitBufferedOps: sinon.stub().resolves(),
+        hasUnsavedChanges: () => false,
+      },
+    } as unknown as ReturnType<typeof editorManager.useEditorManagerContext>)
+  })
+
+  afterEach(function () {
+    cleanup()
+    sinon.restore()
+  })
+
+  it('offers branch navigation without a GitHub connection check', async function () {
+    const get = sinon
+      .stub(fetchJSON, 'getJSON')
+      .resolves({
+        linked: true,
+        currentBranch: 'main',
+        branches: ['main', 'B'],
+      })
+    const post = sinon
+      .stub(fetchJSON, 'postJSON')
+      .resolves({ projectId: 'branch-b' })
+    const navigate = sinon
+      .stub(navigation, 'navigateToBranch')
+      .callsFake(async (_docs, request) => {
+        await request()
+      })
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    const select = await screen.findByRole('combobox', {
+      name: 'GitHub branch',
+    })
+    fireEvent.change(select, { target: { value: 'B' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change branch' }))
+    await waitFor(() => expect(navigate).to.have.been.calledOnce)
+    expect(get).to.have.been.calledOnceWith(
+      '/project/root/github-sync/branches'
+    )
+    expect(post).to.have.been.calledOnceWith(
+      '/project/root/github-sync/branch',
+      { body: { branchName: 'B' } }
+    )
+  })
+
+  it('hides the selector for ungrouped projects', async function () {
+    sinon.stub(fetchJSON, 'getJSON').resolves({ linked: false })
+    const { container } = render(
+      <GitHubBranchSelector projectId="root" refreshKey={false} />
+    )
+    await waitFor(() => expect(container.childElementCount).to.equal(0))
+  })
+
+  it('retains the selector when only local branches are available', async function () {
+    sinon
+      .stub(fetchJSON, 'getJSON')
+      .resolves({
+        linked: true,
+        currentBranch: 'main',
+        branches: ['main', 'B'],
+        remoteUnavailable: true,
+      })
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    await screen.findByRole('option', { name: 'B' })
+    screen.getByText(/GitHub branch discovery is unavailable/)
+  })
+
+  it('shows a navigation error and allows retry without leaving the editor', async function () {
+    sinon
+      .stub(fetchJSON, 'getJSON')
+      .resolves({
+        linked: true,
+        currentBranch: 'main',
+        branches: ['main', 'B'],
+      })
+    sinon
+      .stub(navigation, 'navigateToBranch')
+      .rejects(new Error('edits still buffered'))
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    fireEvent.change(await screen.findByRole('combobox'), {
+      target: { value: 'B' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Change branch' }))
+    await screen.findByText('edits still buffered')
+    expect(
+      screen
+        .getByRole('button', { name: 'Change branch' })
+        .hasAttribute('disabled')
+    ).to.equal(false)
+  })
+})

@@ -1,0 +1,76 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+describe('GitHub navigation route authorization', () => {
+  beforeEach(async ctx => {
+    ctx.login = vi.fn()
+    ctx.read = vi.fn()
+    ctx.write = vi.fn()
+    ctx.list = vi.fn()
+    ctx.open = vi.fn()
+    ctx.merge = vi.fn()
+    ctx.graph = vi.fn()
+    vi.doMock(
+      '../../../../app/src/Features/Authentication/AuthenticationController.mjs',
+      () => ({ default: { requireLogin: () => ctx.login } })
+    )
+    vi.doMock(
+      '../../../../app/src/Features/Authorization/AuthorizationMiddleware.mjs',
+      () => ({
+        default: {
+          ensureUserCanReadProject: ctx.read,
+          ensureUserCanWriteProjectContent: ctx.write,
+        },
+      })
+    )
+    vi.doMock('../../app/src/GitHubSyncController.mjs', () => ({
+      default: {
+        listProjectBranches: ctx.list,
+        changeBranch: ctx.open,
+        gitMerge: ctx.merge,
+        getGitGraph: ctx.graph,
+      },
+    }))
+    ctx.router = { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
+    ;(await import('../../app/src/GitHubSyncRouter.mjs')).default.apply(
+      ctx.router
+    )
+  })
+
+  it('requires login and project read authorization before discovery and navigation', ctx => {
+    expect(ctx.router.get).toHaveBeenCalledWith(
+      '/project/:project_id/github-sync/branches',
+      ctx.login,
+      ctx.read,
+      ctx.list
+    )
+    expect(ctx.router.post).toHaveBeenCalledWith(
+      '/project/:project_id/github-sync/branch',
+      ctx.login,
+      ctx.read,
+      ctx.open
+    )
+  })
+
+  it('still requires project write authorization for Sync', ctx => {
+    expect(ctx.router.post).toHaveBeenCalledWith(
+      '/project/:project_id/github-sync/merge',
+      ctx.login,
+      ctx.write,
+      ctx.merge
+    )
+  })
+
+  it('protects graph and commit details with login and project read authorization', ctx => {
+    for (const path of [
+      '/project/:project_id/github-sync/graph',
+      '/project/:project_id/github-sync/graph/commit/:sha',
+    ]) {
+      expect(ctx.router.get).toHaveBeenCalledWith(
+        path,
+        ctx.login,
+        ctx.read,
+        ctx.graph
+      )
+    }
+  })
+})

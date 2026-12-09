@@ -96,11 +96,44 @@ export default {
       GitHubSyncController.gitMerge
     )
 
-    // change the branch used by GitHub sync
+    // The graph is read-only, but requires the viewer's own GitHub read access.
+    webRouter.get(
+      '/project/:project_id/github-sync/graph',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getGitGraph
+    )
+    webRouter.get(
+      '/project/:project_id/github-sync/graph/commit/:sha',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getGitGraph
+    )
+    // Navigation and discovery do not require a GitHub account or write access.
+    webRouter.get(
+      '/project/:project_id/github-sync/archive',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.listArchivedDocuments
+    )
+    webRouter.get(
+      '/project/:project_id/github-sync/archive/:doc_id',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getArchivedDocument
+    )
+    webRouter.get(
+      '/project/:project_id/github-sync/branches',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.listProjectBranches
+    )
+
+    // Navigate to independent storage for the branch; legacy links retain their switch.
     webRouter.post(
       '/project/:project_id/github-sync/branch',
       AuthenticationController.requireLogin(),
-      AuthorizationMiddleware.ensureUserCanWriteProjectContent,
+      AuthorizationMiddleware.ensureUserCanReadProject,
       GitHubSyncController.changeBranch
     )
 

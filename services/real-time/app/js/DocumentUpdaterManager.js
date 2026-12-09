@@ -153,13 +153,30 @@ async function queueChange(projectId, docId, change) {
 
   // Push onto the project queue first, because once the doc updater gets an
   // entry on pending-updates-list, it starts processing.
+  const queueKeyForProject = Keys.pendingProjectUpdates({
+    project_id: projectId,
+  })
+  let queued
   try {
-    await rclient.rpush(
-      Keys.pendingProjectUpdates({ project_id: projectId }),
+    queued = await rclient.eval(
+      `if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+       redis.call('RPUSH', KEYS[1], ARGV[1])
+       return 1`,
+      2,
+      queueKeyForProject,
+      `${queueKeyForProject}:write-pause`,
       jsonChange
     )
   } catch (error) {
     throw new OError('error pushing project update into redis').withCause(error)
+  }
+  if (queued === 0) {
+    throw Object.assign(
+      new Error('Project writes are paused for GitHub Sync'),
+      {
+        code: 'PROJECT_SYNC_PAUSED',
+      }
+    )
   }
 
   const queueKey = _getPendingUpdateListKey()

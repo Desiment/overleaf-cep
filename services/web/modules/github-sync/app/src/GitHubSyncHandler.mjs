@@ -1,20 +1,18 @@
-import Path from 'path'
-import fs from 'fs'
-import { pipeline } from 'node:stream/promises'
-import crypto from 'crypto'
 import pLimit from 'p-limit'
-import Settings from '@overleaf/settings'
 import logger from '@overleaf/logger'
 import OError from '@overleaf/o-error'
 import ProjectGetter from '../../../../app/src/Features/Project/ProjectGetter.mjs'
-import ProjectUploadManager from '../../../../app/src/Features/Uploads/ProjectUploadManager.mjs'
 import UserGetter from '../../../../app/src/Features/User/UserGetter.mjs'
 import DocumentUpdaterHandler from '../../../../app/src/Features/DocumentUpdater/DocumentUpdaterHandler.mjs'
 import api from './GitHubApiClient.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
 import HistoryManager from './HistoryManager.mjs'
 import TokenManager from './TokenManager.mjs'
-import { InvalidTokenError, NotFoundError } from './GitSyncErrors.mjs'
+import BranchProjectManager from './BranchProjectManager.mjs'
+import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
+import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
+import { sameFiles, snapshotHashes } from './SnapshotFiles.mjs'
+import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -32,8 +30,19 @@ async function getGitConnState(userId) {
 
 async function getProjectState(userId, projectId) {
   let pss = null
-  const projection = { _id: 0, mergeStatus: 1, repoFullName: 1, defaultBranchName: 1, unmergedBranchName: 1 }
-  pss = await SyncStateManager.getProjectState(projectId, projection)
+  const state = await SyncStateManager.getProjectState(projectId)
+  if (state) {
+    const {
+      mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
+      lastSyncCommit, lastSyncAt,
+    } = state
+    pss = {
+      mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
+      lastSyncCommit, lastSyncAt, hasIndependentBranches: Boolean(state.groupId),
+    }
+    pss.hasMultipleBranches = Boolean(state.groupId) &&
+      (await GitHubSyncProjectStates.countDocuments({ groupId: state.groupId })) > 1
+  }
   if (!pss) {
     pss = { mergeStatus: 'need-export' }
     try {
@@ -55,30 +64,11 @@ async function getProjectState(userId, projectId) {
     pss.isOwner = false
     logger.error({ err, userId, projectId }, 'failed to get project owner')
   }
-  let canPush
-  try {
-    const token = await TokenManager.getUserToken(userId)
-    canPush = await api.getPushPermission(token, pss.repoFullName)
-  } catch (err) {
-    if ((err instanceof NotFoundError) ||
-        (err instanceof PermissionDeniedError)
-    ) canPush = false
-    else throw err
-  }
-  if (!canPush) {
-    pss.mergeStatus = 'need-permission'
-    // send owner's email to collaborator
-    // send nothing to the owner
-    try {
-      const { owner_ref } = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
-      if (owner_ref.toString() !== userId) {
-        pss.ownerEmail = await UserGetter.promises.getUserEmail(owner_ref)
-      }
-    } catch (err) {
-      logger.error({ err, userId }, "failed get user email")
-      pss.ownerEmail = 'nobody@nowhere'
-    }
-  }
+  const token = await TokenManager.getUserToken(userId)
+  // Verify read access. Lack of push access still permits receive-only Sync.
+  const repository = await api.getRepository(token, pss.repoFullName)
+  pss.canPush = repository.permissions?.push === true
+  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches
   return pss
 }
 
@@ -123,7 +113,11 @@ async function getMergeOverview(userId, projectId) {
 
   const token = await TokenManager.getUserToken(userId)
   const currentVersion = await HistoryManager.latestVersion(projectId.toString())
-  const isProjectUpdated = currentVersion !== lastSyncVersion
+  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
+  const blobs = await api.listBlobsAtCommit(token, repoFullName, lastSyncCommit)
+  const isProjectUpdated = !sameFiles(
+    snapshotHashes(snapshot), Object.fromEntries(blobs.map(({ path, sha }) => [path, sha]))
+  )
   try {
     const commitsAndStatus = await api.listNewCommitsWithStatus(token, repoFullName, defaultBranchName, lastSyncCommit)
     if(commitsAndStatus.diverged) {
@@ -151,53 +145,27 @@ async function getMergeOverview(userId, projectId) {
 
 async function importRepo(userId, projectName, repoFullName, defaultBranchName) {
   const token = await TokenManager.getUserToken(userId)
-  const defaultBranchHead = await api.getBranchHead(token, repoFullName, defaultBranchName)
-  const fsPath = Path.join(Settings.path.dumpFolder, `github_import_${crypto.randomUUID()}`)
-
-  let project_id
-
-  try {
-    const stream = await api.getRepoZipball(token, repoFullName, defaultBranchHead)
-    await pipeline(stream, fs.createWriteStream(fsPath))
-
-    const { project } = await ProjectUploadManager.promises.createProjectFromZipArchiveWithName(
-      userId,
-      projectName,
-      fsPath
-    )
-
-    project_id = project?._id
-  } catch (err) {
-    throw OError.tag(
-      err,
-      'failed importing git repo',
-      { userId, projectName, repoFullName, defaultBranchName, fsPath }
-    )
-  } finally {
-    fs.promises.rm(fsPath, { force: true }).catch(() => {})
-  }
-
-  try {
-    const projectVersion = await HistoryManager.latestVersion(project_id.toString())
-    await SyncStateManager.createProjectState(project_id, {
-      repoFullName,
-      mergeStatus: 'clean',
-      lastSyncCommit: defaultBranchHead,
-      defaultBranchName,
-      lastSyncVersion: projectVersion
-    })
-  } catch (err) {
-// don't throw up
-    logger.error(
-      { err, userId, projectId: project_id.toString(), repoFullName },
-      'Failed to create state of imported repo'
-    )
-  }
-
-  return project_id
+  const repository = await api.getRepository(token, repoFullName)
+  const commit = await api.getBranchHead(token, repository.full_name, defaultBranchName)
+  const { projectId, lastSyncVersion } = await importProjectAtCommit({
+    token,
+    ownerId: userId,
+    projectName,
+    repoFullName: repository.full_name,
+    commit,
+  })
+  await BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
+    lastSyncCommit: commit,
+    lastSyncVersion,
+  }, userId)
+  return projectId
 }
 
 async function exportProject(userId, projectId, repoOptions) {
+  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
+  if (!project || String(project.owner_ref) !== String(userId)) {
+    throw Object.assign(new Error('Only the project owner can link a repository'), { status: 403 })
+  }
   const isLinked = await SyncStateManager.getProjectState(projectId)
   if (isLinked) {
     throw new OError('Project is already linked to Git server', { projectId })
@@ -205,8 +173,8 @@ async function exportProject(userId, projectId, repoOptions) {
 
   const token = await TokenManager.getUserToken(userId)
 
-  const { full_name: repoFullName, default_branch: defaultBranchName } =
-    await api.createRepo(token, repoOptions)
+  const repository = await api.createRepo(token, repoOptions)
+  const { full_name: repoFullName, default_branch: defaultBranchName } = repository
 
   await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
 
@@ -233,13 +201,10 @@ async function exportProject(userId, projectId, repoOptions) {
   const force = true
   await api.updateBranch(token, repoFullName, defaultBranchName, initialCommit, force)
 
-  return SyncStateManager.createProjectState(projectId, {
-    mergeStatus: 'clean',
-    defaultBranchName,
+  return BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
     lastSyncCommit: initialCommit,
     lastSyncVersion: currentVersion,
-    repoFullName,
-  })
+  }, userId)
 }
 
 export default {

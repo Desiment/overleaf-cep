@@ -23,6 +23,7 @@ type OLModalProps = ModalProps & {
     | 'clickOutsideDeactivates'
     | 'returnFocusOnDeactivate'
     | 'initialFocus'
+    | 'tabbableOptions'
   >
 
 type OLModalHeaderProps = ModalHeaderProps & {
@@ -37,6 +38,7 @@ export function OLModal({
   escapeDeactivates = false, // Let React-Bootstrap Modal handle Escape key to avoid double Escape key handling
   clickOutsideDeactivates = true, // Allow focus trap to deactivate on outside click and let React-Bootstrap Modal handle it
   initialFocus,
+  tabbableOptions,
   themed = false,
   className,
   backdropClassName,
@@ -60,6 +62,7 @@ export function OLModal({
           clickOutsideDeactivates,
           returnFocusOnDeactivate,
           initialFocus,
+          tabbableOptions,
         }}
       >
         {children}

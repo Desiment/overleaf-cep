@@ -27,6 +27,13 @@ export const ProjectSchema = new Schema(
     active: { type: Boolean, default: true },
     readOnly: { type: Boolean, default: false },
     owner_ref: { type: ObjectId, ref: 'User' },
+    // Present only on internal storage projects for additional GitHub branches.
+    githubSyncRootProjectId: {
+      type: ObjectId,
+      ref: 'Project',
+      index: true,
+      sparse: true,
+    },
     collaberator_refs: [{ type: ObjectId, ref: 'User' }],
     reviewer_refs: [{ type: ObjectId, ref: 'User' }],
     readOnly_refs: [{ type: ObjectId, ref: 'User' }],

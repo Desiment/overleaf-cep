@@ -7,6 +7,8 @@ import Csrf from '../../../../app/src/infrastructure/Csrf.mjs'
 import GitHubSyncHandler from './GitHubSyncHandler.mjs'
 import TokenManager from './TokenManager.mjs'
 import api from './GitHubApiClient.mjs'
+import BranchProjectManager from './BranchProjectManager.mjs'
+import SyncStateManager from './SyncStateManager.mjs'
 import { doGitMerge, switchProjectBranch } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
@@ -233,6 +235,11 @@ async function changeBranch(req, res) {
   const { branchName } = req.body || {}
 
   try {
+    const current = await SyncStateManager.getProjectState(projectId)
+    if (current?.groupId) {
+      const targetProjectId = await BranchProjectManager.getOrImportBranch(userId, projectId, branchName)
+      return res.json({ projectId: targetProjectId.toString() })
+    }
     const state = await switchProjectBranch(userId, projectId, branchName)
     res.json(state)
   } catch (err) {
@@ -241,6 +248,54 @@ async function changeBranch(req, res) {
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId, userId }, 'Error changing GitHub sync branch')
     return res.status(errStatus).json({ message: err.message })
+  }
+}
+
+async function listProjectBranches(req, res) {
+  const { project_id: projectId } = req.params
+  const userId = SessionManager.getLoggedInUserId(req.session)
+  try {
+    res.json(await BranchProjectManager.getBranchesForUser(userId, projectId))
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message })
+  }
+}
+
+async function listArchivedDocuments(req, res) {
+  const { listDocuments } = await import('./DocumentArchive.mjs')
+  res.json({ documents: await listDocuments(req.params.project_id) })
+}
+
+async function getGitGraph(req, res) {
+  const { project_id: projectId, sha } = req.params
+  if (sha && !/^[a-f0-9]{40}$/i.test(sha)) return res.sendStatus(400)
+  const userId = SessionManager.getLoggedInUserId(req.session)
+  try {
+    const graph = await import('./GitGraph.mjs')
+    res.set('Cache-Control', 'no-store')
+    res.json(
+      sha
+        ? await graph.getCommitDetails(userId, projectId, sha)
+        : await graph.getGraph(userId, projectId)
+    )
+  } catch (err) {
+    if (err instanceof InvalidTokenError) {
+      return res.status(401).json({ code: 'github_auth_required' })
+    }
+    const status = OError.getFullInfo(err)?.status || err.status || 500
+    res.status(status).json({ message: 'GitHub graph is unavailable' })
+  }
+}
+
+async function getArchivedDocument(req, res) {
+  const { project_id: projectId, doc_id: docId } = req.params
+  if (!/^[a-f0-9]{24}$/i.test(docId)) return res.sendStatus(400)
+  const { getDocument } = await import('./DocumentArchive.mjs')
+  try {
+    res.json(await getDocument(projectId, docId))
+  } catch (err) {
+    if (err.status === 404) return res.sendStatus(404)
+    throw err
   }
 }
 
@@ -256,11 +311,12 @@ async function unlinkRepo(req, res) {
     const errStatus  = info?.status || 500
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId }, 'Error unlinking repo from project')
-    return res.status(errStatus).json({ message: err.message })
+    return res.status(err.status || errStatus).json({ message: err.message })
   }
   res.sendStatus(200)
 }
 export default {
+  getGitGraph: expressify(getGitGraph),
   getConnectionStatus: expressify(getConnectionStatus),
   getProjectState: expressify(getProjectState),
   oauth2: expressify(oauth2),
@@ -274,5 +330,8 @@ export default {
   getMergeOverview: expressify(getMergeOverview),
   gitMerge: expressify(gitMerge),
   changeBranch: expressify(changeBranch),
+  listProjectBranches: expressify(listProjectBranches),
+  listArchivedDocuments: expressify(listArchivedDocuments),
+  getArchivedDocument: expressify(getArchivedDocument),
   unlinkRepo: expressify(unlinkRepo),
 }

@@ -106,6 +106,7 @@ describe('ProjectDeleter', function () {
     }
 
     ctx.db = {
+      githubSyncProjectStates: { findOne: sinon.stub().resolves(null) },
       projects: {
         insertOne: sinon.stub().resolves(),
       },
@@ -344,6 +345,29 @@ describe('ProjectDeleter', function () {
         .withArgs({ _id: ctx.project._id })
         .chain('exec')
         .resolves(ctx.project)
+    })
+
+    it('rejects deleting a linked group before flushing or archiving anything', async ctx => {
+      ctx.db.githubSyncProjectStates.findOne.resolves({
+        groupId: new ObjectId(),
+      })
+      await expect(
+        ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
+      ).to.be.rejectedWith('Unlink the GitHub project')
+      sinon.assert.notCalled(
+        ctx.DocumentUpdaterHandler.promises.flushProjectToMongoAndDelete
+      )
+      sinon.assert.notCalled(ctx.DocstoreManager.promises.archiveProject)
+    })
+
+    it('rejects deleting an internal branch even without sync state', async ctx => {
+      ctx.project.githubSyncRootProjectId = new ObjectId()
+      await expect(
+        ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
+      ).to.be.rejectedWith('Unlink the GitHub project')
+      sinon.assert.notCalled(
+        ctx.DocumentUpdaterHandler.promises.flushProjectToMongoAndDelete
+      )
     })
 
     it('should save a DeletedProject with additional deleterData', async function (ctx) {

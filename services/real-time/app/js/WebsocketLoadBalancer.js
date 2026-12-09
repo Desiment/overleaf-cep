@@ -199,7 +199,13 @@ export default WebsocketLoadBalancer = {
         for (const client of clientList) {
           if (!seen.has(client.id)) {
             seen.set(client.id, true)
-            if (WebsocketLoadBalancer.shouldDisconnectClient(client, message)) {
+            if (message.message === 'githubSync:pause') {
+              // A temporary disconnect, not revoked access or forceDisconnect.
+              // ConnectionManager will retry and ShareJS will catch up normally.
+              client.disconnect()
+            } else if (
+              WebsocketLoadBalancer.shouldDisconnectClient(client, message)
+            ) {
               logger.debug(
                 {
                   message,
