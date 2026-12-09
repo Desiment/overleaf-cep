@@ -129,6 +129,8 @@ describe('FileTypeManager', function () {
         '/file.cls',
         '/file.bst',
         '/.latexmkrc',
+        '/.gitignore',
+        '/chapters/.gitignore',
         '/latexmkrc',
         '/file.lbx',
         '/other/file.lbx',
@@ -368,6 +370,13 @@ describe('FileTypeManager', function () {
   })
 
   describe('shouldIgnore', function () {
+    it('keeps root and nested .gitignore files, but still excludes Git internals', ctx => {
+      for (const path of ['.gitignore', 'repo/.gitignore', 'repo/chapters/.gitignore']) {
+        expect(ctx.FileTypeManager.shouldIgnore(path)).toBe(false)
+      }
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/config')).toBe(true)
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/.gitignore')).toBe(true)
+    })
     it('should ignore tex auxiliary files', async function (ctx) {
       const ignore = ctx.FileTypeManager.shouldIgnore('file.aux')
       ignore.should.equal(true)

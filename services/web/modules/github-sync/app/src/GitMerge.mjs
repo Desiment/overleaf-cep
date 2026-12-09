@@ -9,8 +9,9 @@ import TokenManager from './TokenManager.mjs'
 import LockManager from '../../../../app/src/infrastructure/LockManager.mjs'
 import ProjectGetter from '../../../../app/src/Features/Project/ProjectGetter.mjs'
 import DocumentUpdaterHandler from '../../../../app/src/Features/DocumentUpdater/DocumentUpdaterHandler.mjs'
-import { entryHash as getEntryHash, snapshotHashes, sameFiles } from './SnapshotFiles.mjs'
+import { entryHash as getEntryHash, sameFiles } from './SnapshotFiles.mjs'
 import { mergeForReceive } from './ReceiveOnlyMerge.mjs'
+import { loadFilePolicy, preserveLocalFiles, getGitBlobMap, readSnapshotFile, readGitFile } from './SyncFilePolicy.mjs'
 
 const SyncLockManager = LockManager.withTimeout(300) // 5 min
 
@@ -138,6 +139,12 @@ async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIs
     unmergedBranchName
   } = projectSyncState
 
+  // The UI already refuses rewritten-history recovery. Do not let a direct
+  // request bypass file policy via the legacy synthetic-history publisher.
+  if (mergeStatus === 'diverged') {
+    throw createSyncStateError('Rewritten GitHub history requires manual reconciliation before Sync.', 409)
+  }
+
   // do nothing if conflict is not yet resolved and 'Sync' button is pushed
   // do nothing if conflict is already resolved and 'I have manually merged' button is pushed
   if (
@@ -219,11 +226,18 @@ async function resolveCleanSyncState(
   canPush,
 ) {
   const { projectId, repoFullName, defaultBranchName } = projectSyncState
-  const localSnapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const local = snapshotHashes(localSnapshot)
-  const base = await getGitBlobMap(token, repoFullName, projectSyncState.lastSyncCommit)
+  const policy = await loadFilePolicy({
+    token, projectId, repoFullName, currentVersion,
+    baseCommit: projectSyncState.lastSyncCommit,
+    lastSyncVersion: projectSyncState.lastSyncVersion,
+    unimportedPaths: projectSyncState.unimportedPaths,
+  })
+  const { snapshot: localSnapshot, hashes: local, base } = policy
   const remote = defaultBranchHead === projectSyncState.lastSyncCommit
     ? base : await getGitBlobMap(token, repoFullName, defaultBranchHead)
+  preserveLocalFiles(remote, policy.preserved)
+  // Persist before advancing any baseline, including receive-only and no-op.
+  await SyncStateManager.updateProjectState(projectId, { unimportedPaths: policy.unimportedPaths })
 
   // Content, not history versions: comments, status changes, reverted edits,
   // and identical changes on both sides must not produce an empty commit.
@@ -258,7 +272,7 @@ async function resolveCleanSyncState(
     })
     const lastSyncVersion = await applySnapshot({
       token, userId, projectId, repoFullName, commit: defaultBranchHead,
-      hashes, contents, renames,
+      hashes: preserveLocalFiles(hashes, policy.preserved), contents, renames,
     })
     // The marker is the received Git snapshot, NOT a claim that the merged
     // local contents were published. Future Sync compares contents to this SHA.
@@ -277,6 +291,7 @@ async function resolveCleanSyncState(
       currentVersion,
       message,
       baseCommit: projectSyncState.lastSyncCommit,
+      policy,
     })
 
   if (!olBranchHead) {
@@ -627,13 +642,21 @@ async function resolveDetachedSyncState(
 // ----------- Helpers
 export async function applyGitSnapshotToProject({ token, userId, projectId, repoFullName, lastSyncCommit, fromCommit }) {
   const { getRenames, applySnapshot } = await import('./ProjectSnapshotApplier.mjs')
+  const state = await SyncStateManager.getProjectState(projectId)
   if (!fromCommit) {
-    const state = await SyncStateManager.getProjectState(projectId)
     fromCommit = state?.unmergedBranchHead || state?.lastSyncCommit
   }
+  const currentVersion = await HistoryManager.latestVersion(projectId)
+  const policy = await loadFilePolicy({
+    token, projectId, repoFullName, currentVersion, baseCommit: fromCommit,
+    lastSyncVersion: state.lastSyncVersion, unimportedPaths: state.unimportedPaths,
+  })
   const hashes = await getGitBlobMap(token, repoFullName, lastSyncCommit)
   const renames = await getRenames(token, repoFullName, fromCommit, lastSyncCommit)
-  return applySnapshot({ token, userId, projectId, repoFullName, commit: lastSyncCommit, hashes, renames })
+  return applySnapshot({
+    token, userId, projectId, repoFullName, commit: lastSyncCommit,
+    hashes: preserveLocalFiles(hashes, policy.preserved), renames,
+  })
 }
 
 async function buildDetachedSyncPlan({
@@ -768,10 +791,17 @@ async function exportChangesToGit({
   currentVersion,
   message,
   baseCommit,
+  policy,
 }) {
-  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const local = snapshotHashes(snapshot)
-  const base = await getGitBlobMap(token, repoFullName, baseCommit)
+  if (!policy) {
+    const state = await SyncStateManager.getProjectState(projectId)
+    policy = await loadFilePolicy({
+      token, projectId, repoFullName, baseCommit, currentVersion, lastSyncVersion,
+      unimportedPaths: state.unimportedPaths,
+    })
+    await SyncStateManager.updateProjectState(projectId, { unimportedPaths: policy.unimportedPaths })
+  }
+  const { snapshot, hashes: local, base } = policy
   const deletePaths = new Set(Object.keys(base).filter(path => !(path in local)))
   const upsertPaths = new Set(Object.keys(local).filter(path => local[path] !== base[path]))
 
@@ -807,23 +837,4 @@ function generateBranchName() {
   const d = new Date()
   const pad = n => `${n}`.padStart(2, '0')
   return `overleaf-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
-}
-
-async function getGitBlobMap(token, repoFullName, commit) {
-  const blobEntries = await api.listBlobsAtCommit(token, repoFullName, commit)
-  return Object.fromEntries(
-    blobEntries.map(({ path, sha }) => [path, sha])
-  )
-}
-
-async function readSnapshotFile(projectId, version, path, entry) {
-  if (typeof entry?.data?.content === 'string') return Buffer.from(entry.data.content, 'utf8')
-  return Buffer.from(await HistoryManager.getProjectFileBuffer(projectId, version, path), 'base64')
-}
-
-async function readGitFile(token, repoFullName, commit, path) {
-  const stream = await api.getBlobStream(token, repoFullName, commit, path)
-  const chunks = []
-  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  return Buffer.concat(chunks)
 }

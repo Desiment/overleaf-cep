@@ -11,7 +11,9 @@ import TokenManager from './TokenManager.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
 import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
-import { sameFiles, snapshotHashes } from './SnapshotFiles.mjs'
+import { sameFiles } from './SnapshotFiles.mjs'
+import { loadFilePolicy } from './SyncFilePolicy.mjs'
+import { createGitIgnore } from './GitIgnore.mjs'
 import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
 
 async function getGitConnState(userId) {
@@ -113,11 +115,11 @@ async function getMergeOverview(userId, projectId) {
 
   const token = await TokenManager.getUserToken(userId)
   const currentVersion = await HistoryManager.latestVersion(projectId.toString())
-  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const blobs = await api.listBlobsAtCommit(token, repoFullName, lastSyncCommit)
-  const isProjectUpdated = !sameFiles(
-    snapshotHashes(snapshot), Object.fromEntries(blobs.map(({ path, sha }) => [path, sha]))
-  )
+  const { hashes, base } = await loadFilePolicy({
+    token, projectId, repoFullName, baseCommit: lastSyncCommit,
+    currentVersion, lastSyncVersion, unimportedPaths: projectSyncState.unimportedPaths,
+  })
+  const isProjectUpdated = !sameFiles(hashes, base)
   try {
     const commitsAndStatus = await api.listNewCommitsWithStatus(token, repoFullName, defaultBranchName, lastSyncCommit)
     if(commitsAndStatus.diverged) {
@@ -180,10 +182,13 @@ async function exportProject(userId, projectId, repoOptions) {
 
   const currentVersion = await HistoryManager.latestVersion(projectId)
   const currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
+  const ignores = await createGitIgnore(currentPaths.paths, async path => Buffer.from(
+    await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path), 'base64'
+  ))
 
   const limit = pLimit(api.maxConcurrency)
   const blobData = await Promise.all(
-    currentPaths.paths.map((path) =>
+    currentPaths.paths.filter(path => !ignores(path)).map((path) =>
       limit(async () => {
         const buffer = await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path)
         const sha = await api.uploadBlob(token, repoFullName, buffer)

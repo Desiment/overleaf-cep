@@ -15,6 +15,9 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
       createTree: vi.fn().mockResolvedValue('tree'),
       createCommit: vi.fn().mockResolvedValue('export-commit'),
       updateBranch: vi.fn().mockResolvedValue(),
+      uploadBlob: vi.fn().mockResolvedValue('blob'),
+      listBlobsAtCommit: vi.fn().mockResolvedValue([]),
+      listNewCommitsWithStatus: vi.fn().mockResolvedValue({ commits: [] }),
       maxConcurrency: 5,
     }
     ctx.createGroup = vi.fn().mockResolvedValue({ _id: 'group' })
@@ -26,6 +29,8 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     ctx.history = {
       latestVersion: vi.fn().mockResolvedValue(9),
       getPathsAtVersion: vi.fn().mockResolvedValue({ paths: [] }),
+      getProjectSnapshot: vi.fn().mockResolvedValue({}),
+      getProjectFileBuffer: vi.fn(),
     }
     ctx.flushProjectToMongo = vi.fn().mockResolvedValue()
     ctx.getProject = vi.fn().mockResolvedValue({ owner_ref: 'user' })
@@ -128,5 +133,37 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     )
     expect(ctx.api.createRepo).not.toHaveBeenCalled()
     expect(ctx.createGroup).not.toHaveBeenCalled()
+  })
+
+  it('filters initial publication with root and nested ignore rules', async ctx => {
+    const files = {
+      '.gitignore': '*.aux', 'main.tex': 'main', 'main.aux': 'ignored',
+      'chapters/.gitignore': '!keep.aux', 'chapters/keep.aux': 'keep',
+      'chapters/other.aux': 'ignored',
+    }
+    ctx.history.getPathsAtVersion.mockResolvedValue({ paths: Object.keys(files) })
+    ctx.history.getProjectFileBuffer.mockImplementation(async (_project, _version, path) => Buffer.from(files[path]).toString('base64'))
+    await ctx.handler.exportProject('user', 'project', { name: 'paper' })
+    expect(ctx.api.createTree.mock.calls[0][2].map(entry => entry.path)).toEqual([
+      '.gitignore', 'main.tex', 'chapters/.gitignore', 'chapters/keep.aux',
+    ])
+    expect(ctx.api.uploadBlob).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not show ignored additions or old import omissions as pending publication', async ctx => {
+    const { gitBlobHash } = await import('../../app/src/SnapshotFiles.mjs')
+    ctx.getProjectState.mockResolvedValue({
+      repoFullName: 'owner/paper', defaultBranchName: 'main',
+      lastSyncCommit: 'base', lastSyncVersion: 7, mergeStatus: 'clean',
+    })
+    const entries = { '.gitignore': { data: { content: '*.aux' } } }
+    ctx.history.getProjectSnapshot.mockImplementation(async (_project, version) => version === 7 ? entries : {
+      ...entries, 'local.aux': { data: { content: 'private' } },
+    })
+    ctx.api.listBlobsAtCommit.mockResolvedValue([
+      { path: '.gitignore', sha: gitBlobHash('*.aux') },
+      { path: '.hidden', sha: 'omitted' },
+    ])
+    expect(await ctx.handler.getMergeOverview('user', 'project')).toEqual({ commits: [], isProjectUpdated: false })
   })
 })

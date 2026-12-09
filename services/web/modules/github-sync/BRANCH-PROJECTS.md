@@ -123,6 +123,9 @@ mechanism.
 
 ## Stage 4: content Sync and branch-local discussions
 
+See [Git ignore behavior](GITIGNORE.md) for root/nested `.gitignore`, ignored
+local files, and protection of files omitted during import.
+
 `SnapshotFiles` compares only exported file contents and paths with Git blob
 hashes, including empty text files. History versions, comment ranges, messages,
 and discussion statuses do not count as Git changes. Identical local/remote
