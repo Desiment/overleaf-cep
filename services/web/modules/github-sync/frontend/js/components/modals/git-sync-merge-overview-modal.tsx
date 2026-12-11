@@ -1,17 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useAsync from '@/shared/hooks/use-async'
-import { getJSON, postJSON } from '@/infrastructure/fetch-json'
+import { getJSON } from '@/infrastructure/fetch-json'
 import { OLModalBody, OLModalFooter } from '@/shared/components/ol/ol-modal'
 import OLForm from '@/shared/components/ol/ol-form'
 import OLFormGroup from '@/shared/components/ol/ol-form-group'
 import OLFormControl from '@/shared/components/ol/ol-form-control'
 import OLFormLabel from '@/shared/components/ol/ol-form-label'
-import OLFormSelect from '@/shared/components/ol/ol-form-select'
 import OLRow from '@/shared/components/ol/ol-row'
 import OLCol from '@/shared/components/ol/ol-col'
 import OLButton from '@/shared/components/ol/ol-button'
-import OLSpinner from '@/shared/components/ol/ol-spinner'
 import OLIconButton from '@/shared/components/ol/ol-icon-button'
 import Notification from '@/shared/components/notification'
 import { debugConsole } from '@/utils/debugging'
@@ -28,6 +26,7 @@ type GitSyncMergeOverviewModalProps = {
   commitMessage: string
   setCommitMessage: (message: string) => void
   syncResult?: 'synced' | 'received' | null
+  onAcceptHistory?: (head: string) => void
 }
 
 type GitCommit = {
@@ -43,11 +42,10 @@ type GitCommit = {
 type UnmergedCommitsResponse = {
   commits: GitCommit[]
   diverged: boolean
-  isProjectUpdated: boolean
-}
-
-type BranchesResponse = {
-  branches: string[]
+  isProjectUpdated: boolean | null
+  head?: string
+  deleted?: boolean
+  protected?: boolean
 }
 
 const GitSyncMergeOverviewModal = ({
@@ -58,6 +56,7 @@ const GitSyncMergeOverviewModal = ({
   commitMessage,
   setCommitMessage,
   syncResult,
+  onAcceptHistory,
 }: GitSyncMergeOverviewModalProps) => {
   const { t } = useTranslation()
   const appName = 'Overleaf'
@@ -65,30 +64,11 @@ const GitSyncMergeOverviewModal = ({
   const { data, setData, error, isSuccess, isLoading, runAsync } =
     useAsync<UnmergedCommitsResponse | null>()
 
-  const [selectedBranch, setSelectedBranch] = useState('')
-  const {
-    data: branchesData,
-    error: branchesError,
-    isLoading: isLoadingBranches,
-    runAsync: runAsyncBranches,
-  } = useAsync<BranchesResponse>()
-  const {
-    error: changeBranchError,
-    isLoading: isChangingBranch,
-    runAsync: runAsyncChangeBranch,
-  } = useAsync()
-
-  const canChangeBranch = Boolean(
-    !projectSyncState.hasIndependentBranches &&
-    projectSyncState.isOwner &&
-    isSuccess &&
-    data &&
-    !data.isProjectUpdated &&
-    !data.diverged &&
-    data.commits?.length === 0
-  )
+  const [confirmHistory, setConfirmHistory] = useState(false)
+  const receiveOnly = data?.protected || projectSyncState.canPush === false
 
   const loadUnmergedCommits = () => {
+    setConfirmHistory(false)
     setData(null)
 
     runAsync(getJSON(`/project/${projectId}/github-sync/merge/overview`))
@@ -109,45 +89,6 @@ const GitSyncMergeOverviewModal = ({
   useEffect(() => {
     loadUnmergedCommits()
   }, [projectId, runAsync])
-
-  useEffect(() => {
-    if (!canChangeBranch) return
-
-    const params = new URLSearchParams({ repo: projectSyncState.repoFullName })
-    runAsyncBranches(getJSON(`/user/github-sync/branches?${params}`))
-      .then(({ branches }) => {
-        const currentBranch = projectSyncState.defaultBranchName
-        setSelectedBranch(
-          branches.includes(currentBranch) ? currentBranch : branches[0] || ''
-        )
-      })
-      .catch(err =>
-        debugConsole.error(err?.data?.message || err?.message || err)
-      )
-  }, [
-    canChangeBranch,
-    projectSyncState.defaultBranchName,
-    projectSyncState.repoFullName,
-    runAsyncBranches,
-  ])
-
-  const changeBranch = () => {
-    if (
-      !selectedBranch ||
-      selectedBranch === projectSyncState.defaultBranchName
-    )
-      return
-
-    runAsyncChangeBranch(
-      postJSON(`/project/${projectId}/github-sync/branch`, {
-        body: { branchName: selectedBranch },
-      })
-    )
-      .then(() => setModalStatus('loading'))
-      .catch(err =>
-        debugConsole.error(err?.data?.message || err?.message || err)
-      )
-  }
 
   return (
     <>
@@ -216,19 +157,26 @@ const GitSyncMergeOverviewModal = ({
           <>
             <hr />
 
+            {data.deleted && <Notification type="warning" content={t('github_branch_deleted')} />}
+            {data.protected && <Notification type="info" content={t('github_branch_protected')} />}
+
             {data.diverged && (
               <Notification
                 type="warning"
                 content={t('github_repository_diverged')}
               />
             )}
-            <p>
+            {data.isProjectUpdated !== null && <p>
               {t(
                 data.isProjectUpdated
                   ? 'github_local_changes_pending'
                   : 'github_no_local_changes'
               )}
-            </p>
+            </p>}
+
+            {confirmHistory && data.diverged && data.head && (
+              <Notification type="warning" content={t('github_accept_history_confirmation', { sha: data.head })} />
+            )}
 
             <h3 className="github-sync-commits-heading">
               {t('recent_commits_in_github')}
@@ -242,7 +190,7 @@ const GitSyncMergeOverviewModal = ({
               />
             </h3>
 
-            {data.commits?.length === 0 && (
+            {!data.deleted && !data.diverged && data.commits?.length === 0 && (
               <div>
                 <p className="small">{t('no_new_commits_in_github')}</p>
               </div>
@@ -279,73 +227,11 @@ const GitSyncMergeOverviewModal = ({
               </div>
             )}
 
-            {canChangeBranch && (
-              <>
-                <hr />
-                <p>{t('change_github_branch_description')}</p>
-                <OLRow>
-                  <OLCol xs={8}>
-                    <OLFormGroup>
-                      <OLFormLabel htmlFor="github-sync-current-branch">
-                        {t('github_branch')}
-                      </OLFormLabel>
-                      {isLoadingBranches ? (
-                        <span>
-                          <OLSpinner size="sm" className="me-2" />
-                          {t('loading_github_branches')}
-                        </span>
-                      ) : (
-                        <OLFormSelect
-                          id="github-sync-current-branch"
-                          value={selectedBranch}
-                          disabled={Boolean(branchesError) || isChangingBranch}
-                          onChange={event =>
-                            setSelectedBranch(event.target.value)
-                          }
-                        >
-                          <option value="">
-                            {t('select_a_github_branch')}
-                          </option>
-                          {branchesData?.branches.map(branch => (
-                            <option key={branch} value={branch}>
-                              {branch}
-                            </option>
-                          ))}
-                        </OLFormSelect>
-                      )}
-                    </OLFormGroup>
-                  </OLCol>
-                  <OLCol xs={4} className="d-flex align-items-end">
-                    <OLButton
-                      variant="secondary"
-                      className="mb-3"
-                      disabled={
-                        isLoadingBranches ||
-                        isChangingBranch ||
-                        !selectedBranch ||
-                        selectedBranch === projectSyncState.defaultBranchName
-                      }
-                      onClick={changeBranch}
-                    >
-                      {t('change_github_branch')}
-                    </OLButton>
-                  </OLCol>
-                </OLRow>
-
-                {(branchesError || changeBranchError) && (
-                  <Notification
-                    type="error"
-                    content={t('generic_something_went_wrong')}
-                  />
-                )}
-              </>
-            )}
-
-            {projectSyncState.canPush === false && (
+            {receiveOnly && (
               <Notification type="info" content={t('github_receive_only')} />
             )}
 
-            {data.isProjectUpdated && projectSyncState.canPush !== false && (
+            {data.isProjectUpdated && !receiveOnly && !data.deleted && (
               <>
                 <hr />
                 <OLForm onSubmit={event => event.preventDefault()}>
@@ -398,7 +284,7 @@ const GitSyncMergeOverviewModal = ({
               <OLButton
                 variant="danger-ghost"
                 onClick={() => setModalStatus('confirm-unlink')}
-                disabled={!isSuccess || !data || isChangingBranch}
+                disabled={!isSuccess || !data}
               >
                 {t('unlink')}
               </OLButton>
@@ -406,6 +292,14 @@ const GitSyncMergeOverviewModal = ({
           </div>
 
           <div className="d-flex gap-2">
+            {isSuccess && data?.diverged && data.head && onAcceptHistory && (
+              <OLButton variant="danger" onClick={() => {
+                if (confirmHistory) onAcceptHistory(data.head!)
+                else setConfirmHistory(true)
+              }}>
+                {t(confirmHistory ? 'github_confirm_accept_history' : 'github_accept_history')}
+              </OLButton>
+            )}
             <OLButton
               variant="primary"
               leadingIcon="sync"
@@ -414,15 +308,15 @@ const GitSyncMergeOverviewModal = ({
                 !isSuccess ||
                 !data ||
                 data.diverged ||
-                isChangingBranch ||
+                data.deleted ||
                 !(
                   data.commits.length > 0 ||
-                  (data.isProjectUpdated && projectSyncState.canPush !== false)
+                  (data.isProjectUpdated && !receiveOnly)
                 )
               }
             >
               {t(
-                projectSyncState.canPush === false
+                receiveOnly
                   ? 'github_receive_changes'
                   : 'sync'
               )}

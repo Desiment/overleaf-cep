@@ -7,6 +7,10 @@ export async function assertEditorWrite(method, args) {
   const [projectId] = args
   const { default: SyncStateManager } = await import('./SyncStateManager.mjs')
   const state = await SyncStateManager.getProjectState(projectId)
+  if (state) {
+    const { assertBranchWritable } = await import('./BranchWritePolicy.mjs')
+    await assertBranchWritable(projectId)
+  }
   const roots = state?.submodulePaths || []
   if (!roots.length) return
   const { default: ProjectLocator } = await import('../../../../app/src/Features/Project/ProjectLocator.mjs')

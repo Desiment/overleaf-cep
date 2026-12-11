@@ -90,6 +90,7 @@ export default WebsocketController = {
         client.ol_context.privilege_level = privilegeLevel
         client.ol_context.user_id = userId
         client.ol_context.project_id = projectId
+        client.ol_context.github_sync_linked = project.githubSyncLinked === true
         client.ol_context.owner_id = project.owner && project.owner._id
         client.ol_context.first_name = user.first_name
         client.ol_context.last_name = user.last_name

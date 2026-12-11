@@ -23,6 +23,7 @@ type GitSyncMergeModalProps = {
   commitMessage: string
   setCommitMessage: (message: string) => void
   projectId: string
+  acceptedHead?: string
 }
 
 const GitSyncMergeModal = ({
@@ -35,13 +36,14 @@ const GitSyncMergeModal = ({
   commitMessage,
   setCommitMessage,
   projectId,
+  acceptedHead,
 }: GitSyncMergeModalProps) => {
   const { t } = useTranslation()
   const { error, setError, runAsync } = useAsync<ProjectSyncState>()
   const { indexAllReferences } = useReferencesContext()
 
   useEffect(() => {
-    if (modalStatus !== 'run-merge' && modalStatus !== 'run-merge-resolved')
+    if (!['run-merge', 'run-merge-resolved', 'run-accept-history'].includes(modalStatus))
       return
 
     const claimConflictIsResolved = modalStatus === 'run-merge-resolved'
@@ -49,8 +51,10 @@ const GitSyncMergeModal = ({
     setSyncResult(null)
 
     runAsync(
-      postJSON(`/project/${projectId}/github-sync/merge`, {
-        body: { message: commitMessage, claimConflictIsResolved },
+      postJSON(`/project/${projectId}/github-sync/${modalStatus === 'run-accept-history' ? 'accept-history' : 'merge'}`, {
+        body: modalStatus === 'run-accept-history'
+          ? { message: commitMessage, confirmed: true, expectedHead: acceptedHead }
+          : { message: commitMessage, claimConflictIsResolved },
       })
     )
       .then(async data => {
@@ -85,7 +89,7 @@ const GitSyncMergeModal = ({
       .finally(() => setBusy(false))
 
     return () => setBusy(false)
-  }, [modalStatus, projectId, commitMessage, runAsync])
+  }, [modalStatus, projectId, commitMessage, acceptedHead, runAsync])
 
   return (
     <>

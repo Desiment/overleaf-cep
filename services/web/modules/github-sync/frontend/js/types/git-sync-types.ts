@@ -9,9 +9,14 @@ export type GitSyncModalStatus =
   | 'unlink-unavailable'
   | 'run-merge'
   | 'run-merge-resolved'
+  | 'run-accept-history'
   | 'show-conflict'
 
 export type ProjectSyncState = {
+  protected?: boolean
+  head?: string
+  reconciliation?: boolean
+  conflictPaths?: string[]
   canPush?: boolean
   hasIndependentBranches?: boolean
   hasMultipleBranches?: boolean
@@ -22,6 +27,7 @@ export type ProjectSyncState = {
     | 'clean'
     | 'conflict'
     | 'diverged'
+    | 'deleted'
     | 'need-export'
     | 'need-permission'
   repoFullName: string

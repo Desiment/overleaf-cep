@@ -10,12 +10,14 @@ export default {
       '/project/:project_id/track_changes',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.trackChanges
     )
     webRouter.post(
       '/project/:project_id/doc/:doc_id/changes/accept',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.acceptChanges
     )
     webRouter.get(
@@ -40,36 +42,42 @@ export default {
       '/project/:project_id/thread/:thread_id/messages',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.sendComment
     )
     webRouter.post(
       '/project/:project_id/thread/:thread_id/messages/:message_id/edit',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.editMessage
     )
     webRouter.delete(
       '/project/:project_id/thread/:thread_id/messages/:message_id',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.deleteMessage
     )
     webRouter.post(
       '/project/:project_id/doc/:doc_id/thread/:thread_id/resolve',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.resolveThread
     )
     webRouter.post(
       '/project/:project_id/doc/:doc_id/thread/:thread_id/reopen',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.reopenThread
     )
     webRouter.delete(
       '/project/:project_id/doc/:doc_id/thread/:thread_id',
       AuthorizationMiddleware.blockRestrictedUserFromProject,
       AuthorizationMiddleware.ensureUserCanReadProject,
+      AuthorizationMiddleware.ensureGitHubBranchWritable,
       TrackChangesController.deleteThread
     )
   }

@@ -1,4 +1,11 @@
 {
+  "github_branch_protection_unavailable": "GitHub branch protection could not be checked. Editing is temporarily disabled; reading and compilation remain available. Restore the owner's GitHub access or retry later, then reopen the project.",
+  "github_branch_deleted": "This branch was deleted on GitHub. Its Overleaf files, history and discussions are retained. Sync will not recreate it.",
+  "github_branch_protected": "This GitHub branch is protected. Files and discussions are read-only for everyone. Reading, compilation and receive-only Sync remain available. Reopen the project after protection changes.",
+  "github_accept_history": "Accept new history and transfer unpublished edits",
+  "github_confirm_accept_history": "Confirm acceptance of new history",
+  "github_accept_history_confirmation": "Accept GitHub commit __sha__ as the new base and transfer only unpublished Overleaf edits. Old GitHub commits will not be restored. Incompatible edits require manual resolution on a temporary GitHub branch. This does not discard project history or discussions.",
+  "github_reconciliation_conflicts": "Resolve the listed files manually on the temporary GitHub branch before merging it into the target. For these files, the proposal contains the unpublished Overleaf version (or deletion), not a completed resolution. GitHub may allow merging without showing a conflict. Review both versions before merging; then explicitly continue Sync.",
   "github_submodule_imported": "Imported from GitHub submodule <0>__repo__ · __path__</0> at __commit__.",
   "github_submodule_readonly": "Read-only dependency. Update its pinned commit in GitHub, then use project Sync.",
   "1_2_width": "½ width",

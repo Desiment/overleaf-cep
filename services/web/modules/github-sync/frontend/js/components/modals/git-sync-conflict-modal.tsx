@@ -40,6 +40,12 @@ const GitSyncConflictModal = ({
             components={[<b />, <b />]}
           />
         </p>
+        {projectSyncState.reconciliation && (
+          <>
+            <Notification type="warning" content={t('github_reconciliation_conflicts')} />
+            <ul>{projectSyncState.conflictPaths?.map(path => <li key={path}>{path}</li>)}</ul>
+          </>
+        )}
         <a
           href={`https://github.com/${projectSyncState.repoFullName}/compare/${encodeURIComponent(projectSyncState.defaultBranchName)}...${encodeURIComponent(projectSyncState.unmergedBranchName || '')}`}
           target="_blank"
@@ -57,7 +63,6 @@ const GitSyncConflictModal = ({
         </OLButton>
         <OLButton
           variant="primary"
-          disabled={projectSyncState.canPush === false}
           onClick={() => setModalStatus('run-merge-resolved')}
         >
           {t('continue_github_merge')}

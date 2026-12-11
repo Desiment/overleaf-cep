@@ -1,4 +1,4 @@
-import { callbackifyMultiResult } from '@overleaf/promise-utils'
+import { callbackifyMultiResult, callbackify } from '@overleaf/promise-utils'
 import OError from '@overleaf/o-error'
 import settings from '@overleaf/settings'
 import logger from '@overleaf/logger'
@@ -64,13 +64,24 @@ async function joinProject(projectId, user) {
   }
 }
 
+async function assertProjectWritable(projectId) {
+  const url = new URL(settings.apis.web.url)
+  url.pathname = Path.posix.join('project', projectId, 'github-write-access')
+  await fetchJson(url, {
+    basicAuth: { user: settings.apis.web.user, password: settings.apis.web.pass },
+    signal: AbortSignal.timeout(10000),
+  })
+}
+
 export default {
+  assertProjectWritable: callbackify(assertProjectWritable),
   joinProject: callbackifyMultiResult(joinProject, [
     'project',
     'privilegeLevel',
     'userMetadata',
   ]),
   promises: {
+    assertProjectWritable,
     joinProject,
   },
 }

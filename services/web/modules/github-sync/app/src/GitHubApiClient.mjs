@@ -500,6 +500,13 @@ async function listNewCommitsWithStatus(token, fullName, branchName, fromCommit)
 }
 
 // branches
+function getBranch(token, repoFullName, branchName) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/branches/${encodeURIComponent(branchName)}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getBranch')
+}
+
 function getBranchHead(token, repoFullName, branchName) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/ref/heads/${encodeURIComponent(branchName)}`, {
     headers: buildHeaders(token),
@@ -592,6 +599,7 @@ export default {
   listBlobsAtCommit,
   listNewCommitsWithStatus,
   getBranchHead,
+  getBranch,
   createBranch,
   updateBranch,
   deleteBranch,

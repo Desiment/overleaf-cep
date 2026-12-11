@@ -17,6 +17,12 @@ import { z, zz, parseReq } from '../../infrastructure/Validation.mjs'
 const ProjectAccess = CollaboratorsGetter.ProjectAccess
 
 export default {
+  githubWriteAccess: expressify(async (req, res) => {
+    const { params } = parseReq(req, z.object({ params: z.object({ Project_id: zz.objectId() }) }))
+    const { assertBranchWritable } = await import('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs')
+    await assertBranchWritable(params.Project_id)
+    res.json({ writable: true })
+  }),
   joinProject: expressify(joinProject),
   addDoc: expressify(addDoc),
   addFolder: expressify(addFolder),
@@ -66,7 +72,7 @@ async function joinProject(req, res, next) {
     userId = null
   }
   Metrics.inc('editor.join-project')
-  const {
+  let {
     project,
     privilegeLevel,
     isRestrictedUser,
@@ -75,6 +81,16 @@ async function joinProject(req, res, next) {
   } = await _buildJoinProjectView(projectId, userId, body.anonymousAccessToken)
   if (!project) {
     return res.sendStatus(403)
+  }
+  if (process.env.GITHUB_SYNC_ENABLED?.toLowerCase() === 'true') {
+    const { getWritePolicy } = await import('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs')
+    let policy
+    try { policy = await getWritePolicy(projectId) }
+    catch { policy = { linked: true, protected: false, unavailable: true } }
+    project.githubSyncLinked = policy.linked
+    project.githubSyncProtected = policy.protected
+    project.githubSyncUnavailable = policy.unavailable === true
+    if (policy.protected || policy.unavailable) privilegeLevel = PrivilegeLevels.READ_ONLY
   }
   // Only show the 'renamed or deleted' message once
   if (project.deletedByExternalDataSource) {

@@ -11,6 +11,7 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     ctx.api = {
       getRepository: vi.fn().mockResolvedValue(ctx.repository),
       getBranchHead: vi.fn().mockResolvedValue('import-commit'),
+      getBranch: vi.fn().mockResolvedValue({ commit: { sha: 'import-commit' }, protected: false }),
       createRepo: vi.fn().mockResolvedValue(ctx.repository),
       createTree: vi.fn().mockResolvedValue('tree'),
       createCommit: vi.fn().mockResolvedValue('export-commit'),
@@ -99,6 +100,16 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     )
   })
 
+  it('still displays rewritten history when local-change diagnostics cannot read the old Git baseline', async ctx => {
+    const { NotFoundError } = await import('../../app/src/GitSyncErrors.mjs')
+    ctx.getProjectState.mockResolvedValue({ repoFullName: 'owner/paper', defaultBranchName: 'main', lastSyncCommit: 'gone', lastSyncVersion: 1 })
+    ctx.api.listNewCommitsWithStatus.mockRejectedValue(new NotFoundError())
+    ctx.api.listBlobsAtCommit.mockRejectedValue(new NotFoundError())
+    expect(await ctx.handler.getMergeOverview('user', 'project')).toMatchObject({ mergeStatus: 'diverged', diverged: true, isProjectUpdated: null })
+    expect(ctx.api.createCommit).not.toHaveBeenCalled()
+    expect(ctx.flushProjectToMongo).not.toHaveBeenCalled()
+  })
+
   it('does not report success when the branch state could not be saved', async ctx => {
     ctx.createGroup.mockRejectedValue(new Error('State write failed'))
     await assert.rejects(
@@ -182,6 +193,6 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
       { path: '.gitignore', sha: gitBlobHash('*.aux') },
       { path: '.hidden', sha: 'omitted' },
     ])
-    expect(await ctx.handler.getMergeOverview('user', 'project')).toEqual({ commits: [], isProjectUpdated: false })
+    expect(await ctx.handler.getMergeOverview('user', 'project')).toMatchObject({ commits: [], isProjectUpdated: false, mergeStatus: 'clean', deleted: false, protected: false })
   })
 })

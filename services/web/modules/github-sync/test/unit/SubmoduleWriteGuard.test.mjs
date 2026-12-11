@@ -7,6 +7,8 @@ describe('Read-only submodules through the editor entry points', () => {
   beforeEach(async ctx => {
     vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
     ctx.getState = vi.fn().mockResolvedValue({ submodulePaths: ['vendor/lib'] })
+    ctx.assertBranchWritable = vi.fn().mockResolvedValue()
+    vi.doMock('../../app/src/BranchWritePolicy.mjs', () => ({ assertBranchWritable: ctx.assertBranchWritable }))
     ctx.entities = {
       root: '/', vendor: '/vendor', dependency: '/vendor/lib',
       file: '/vendor/lib/lib.sty', ordinary: '/main.tex',
@@ -82,6 +84,14 @@ describe('Read-only submodules through the editor entry points', () => {
     vi.stubEnv('GITHUB_SYNC_ENABLED', 'false')
     await ctx.editor.promises.deleteEntityWithPath('project', '/main.tex', 'editor', 'user')
     expect(ctx.getState).not.toHaveBeenCalled()
+    expect(ctx.update.deleteEntityWithPath).toHaveBeenCalledOnce()
+  })
+
+  it('also blocks ordinary editor writes to a protected branch but allows internal receiving', async ctx => {
+    ctx.assertBranchWritable.mockRejectedValue(Object.assign(new Error('protected'), { status: 403 }))
+    await assert.rejects(ctx.editor.promises.deleteEntityWithPath('project', '/main.tex', 'github', 'user'), { status: 403 })
+    expect(ctx.update.deleteEntityWithPath).not.toHaveBeenCalled()
+    await ctx.internal(() => ctx.editor.promises.deleteEntityWithPath('project', '/main.tex', 'github', 'user'))
     expect(ctx.update.deleteEntityWithPath).toHaveBeenCalledOnce()
   })
 })

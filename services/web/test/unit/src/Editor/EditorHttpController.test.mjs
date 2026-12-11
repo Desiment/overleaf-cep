@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, vi, expect } from 'vitest'
+import { beforeEach, afterEach, describe, it, vi, expect } from 'vitest'
 import sinon from 'sinon'
 import mongodb from 'mongodb-legacy'
 import Errors from '../../../../app/src/Features/Errors/Errors.js'
@@ -11,7 +11,18 @@ const MODULE_PATH =
   '../../../../app/src/Features/Editor/EditorHttpController.mjs'
 
 describe('EditorHttpController', function () {
+  afterEach(() => vi.unstubAllEnvs())
   beforeEach(async function (ctx) {
+    vi.stubEnv('GITHUB_SYNC_ENABLED', 'false')
+    ctx.getWritePolicy = vi.fn().mockResolvedValue({ linked: true, protected: true })
+    ctx.assertBranchWritable = vi.fn().mockResolvedValue()
+    vi.doMock('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs', () => ({
+      getWritePolicy: ctx.getWritePolicy, assertBranchWritable: ctx.assertBranchWritable,
+    }))
+    ctx.isProjectWritePaused = vi.fn().mockResolvedValue(false)
+    vi.doMock('../../../../app/src/Features/DocumentUpdater/DocumentUpdaterHandler.mjs', () => ({
+      default: { promises: { isProjectWritePaused: ctx.isProjectWritePaused } },
+    }))
     ctx.ownerId = new ObjectId()
     ctx.project = {
       _id: new ObjectId(),
@@ -283,11 +294,65 @@ describe('EditorHttpController', function () {
     ctx.EditorHttpController = (await import(MODULE_PATH)).default
   })
 
+  describe('private GitHub write check', () => {
+    it('checks the requested project and returns success only when writable', async ctx => {
+      ctx.req.params = { Project_id: ctx.project._id.toString() }
+      await ctx.EditorHttpController.githubWriteAccess(ctx.req, ctx.res, ctx.next)
+      expect(ctx.assertBranchWritable).toHaveBeenCalledWith(ctx.project._id.toString())
+      expect(ctx.res.json).toHaveBeenCalledWith({ writable: true })
+    })
+
+    it('forwards a protection error without returning a successful check', async ctx => {
+      ctx.req.params = { Project_id: ctx.project._id.toString() }
+      const error = Object.assign(new Error('protected'), { status: 403 })
+      ctx.assertBranchWritable.mockRejectedValue(error)
+      await ctx.EditorHttpController.githubWriteAccess(ctx.req, ctx.res, ctx.next)
+      expect(ctx.next).to.have.been.calledWith(error)
+      expect(ctx.res.json).not.toHaveBeenCalled()
+    })
+  })
+
   describe('joinProject', function () {
     beforeEach(function (ctx) {
       ctx.req.params = { Project_id: ctx.project._id.toString() }
       ctx.req.query = { user_id: ctx.user._id }
       ctx.req.body = { userId: ctx.user._id.toString() }
+    })
+
+    it('opens a protected branch read-only even for its owner', async ctx => {
+      vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
+      await new Promise((resolve, reject) => {
+        ctx.res.callback = resolve
+        ctx.EditorHttpController.joinProject(ctx.req, ctx.res, reject)
+      })
+      expect(ctx.res.json).toHaveBeenCalledWith(expect.objectContaining({
+        privilegeLevel: 'readOnly',
+        project: expect.objectContaining({ githubSyncLinked: true, githubSyncProtected: true }),
+      }))
+    })
+
+    it('allows reading when protection cannot be checked, but not writing', async ctx => {
+      vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
+      ctx.getWritePolicy.mockRejectedValue(new Error('unavailable'))
+      await new Promise((resolve, reject) => {
+        ctx.res.callback = resolve
+        ctx.EditorHttpController.joinProject(ctx.req, ctx.res, reject)
+      })
+      expect(ctx.res.json).toHaveBeenCalledWith(expect.objectContaining({
+        privilegeLevel: 'readOnly',
+        project: expect.objectContaining({ githubSyncProtected: false, githubSyncUnavailable: true }),
+      }))
+    })
+
+    it('does not check GitHub for a user denied by the project ACL', async ctx => {
+      vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
+      ctx.AuthorizationManager.promises.getPrivilegeLevelForProjectWithProjectAccess.resolves(false)
+      await new Promise((resolve, reject) => {
+        ctx.res.callback = resolve
+        ctx.EditorHttpController.joinProject(ctx.req, ctx.res, reject)
+      })
+      expect(ctx.getWritePolicy).not.toHaveBeenCalled()
+      expect(ctx.res.sendStatus).toHaveBeenCalledWith(403)
     })
 
     describe('successfully', function () {

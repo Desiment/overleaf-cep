@@ -1,4 +1,11 @@
 {
+  "github_branch_protection_unavailable": "",
+  "github_branch_deleted": "",
+  "github_branch_protected": "",
+  "github_accept_history": "",
+  "github_confirm_accept_history": "",
+  "github_accept_history_confirmation": "",
+  "github_reconciliation_conflicts": "",
   "github_submodule_imported": "",
   "github_submodule_readonly": "",
   "1_2_width": "",

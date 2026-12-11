@@ -8,6 +8,7 @@ describe('GitHub navigation route authorization', () => {
     ctx.list = vi.fn()
     ctx.open = vi.fn()
     ctx.merge = vi.fn()
+    ctx.accept = vi.fn()
     ctx.graph = vi.fn()
     vi.doMock(
       '../../../../app/src/Features/Authentication/AuthenticationController.mjs',
@@ -19,6 +20,7 @@ describe('GitHub navigation route authorization', () => {
         default: {
           ensureUserCanReadProject: ctx.read,
           ensureUserCanWriteProjectContent: ctx.write,
+          ensureUserCanSyncProject: ctx.write,
         },
       })
     )
@@ -27,12 +29,19 @@ describe('GitHub navigation route authorization', () => {
         listProjectBranches: ctx.list,
         changeBranch: ctx.open,
         gitMerge: ctx.merge,
+        acceptHistory: ctx.accept,
         getGitGraph: ctx.graph,
       },
     }))
     ctx.router = { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
     ;(await import('../../app/src/GitHubSyncRouter.mjs')).default.apply(
       ctx.router
+    )
+  })
+
+  it('requires login and the Sync ACL for explicit history acceptance', ctx => {
+    expect(ctx.router.post).toHaveBeenCalledWith(
+      '/project/:project_id/github-sync/accept-history', ctx.login, ctx.write, ctx.accept
     )
   })
 

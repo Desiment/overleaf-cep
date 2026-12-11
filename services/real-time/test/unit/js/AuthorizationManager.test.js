@@ -1,4 +1,4 @@
-import { beforeEach, describe, chai, expect, it } from 'vitest'
+import { beforeEach, describe, chai, expect, it, vi } from 'vitest'
 import sinon from 'sinon'
 
 chai.should()
@@ -8,6 +8,10 @@ const modulePath = '../../../app/js/AuthorizationManager'
 describe('AuthorizationManager', () => {
   beforeEach(async ctx => {
     ctx.client = { ol_context: {} }
+    ctx.assertProjectWritable = vi.fn((_id, callback) => callback(null))
+    vi.doMock('../../../app/js/WebApiManager.js', () => ({
+      default: { assertProjectWritable: ctx.assertProjectWritable },
+    }))
 
     ctx.AuthorizationManager = (await import(modulePath)).default
   })
@@ -76,6 +80,41 @@ describe('AuthorizationManager', () => {
           }
         )
       })
+    })
+  })
+
+  describe('GitHub branch protection', () => {
+    beforeEach(ctx => {
+      ctx.client.ol_context = { privilege_level: 'owner', project_id: 'project', github_sync_linked: true }
+    })
+
+    it('rechecks protection for edits and reviews, including the owner', async ctx => {
+      ctx.assertProjectWritable.mockImplementation((_id, callback) => callback(new Error('protected')))
+      for (const method of ['assertClientCanEditProject', 'assertClientCanReviewProject']) {
+        const error = await new Promise(resolve => ctx.AuthorizationManager[method](ctx.client, resolve))
+        expect(error.message).to.equal('not authorized')
+      }
+      expect(ctx.assertProjectWritable).toHaveBeenCalledTimes(2)
+      expect(ctx.assertProjectWritable.mock.calls[0][0]).to.equal('project')
+    })
+
+    it('allows reads without contacting the protection endpoint', async ctx => {
+      const error = await new Promise(resolve => ctx.AuthorizationManager.assertClientCanViewProject(ctx.client, resolve))
+      expect(error).to.be.null
+      expect(ctx.assertProjectWritable).not.toHaveBeenCalled()
+    })
+
+    it('does not replace the existing project ACL with GitHub access', async ctx => {
+      ctx.client.ol_context.privilege_level = 'readOnly'
+      const error = await new Promise(resolve => ctx.AuthorizationManager.assertClientCanEditProject(ctx.client, resolve))
+      expect(error.message).to.equal('not authorized')
+      expect(ctx.assertProjectWritable).not.toHaveBeenCalled()
+    })
+
+    it('allows writes after a successful live check', async ctx => {
+      const error = await new Promise(resolve => ctx.AuthorizationManager.assertClientCanEditProject(ctx.client, resolve))
+      expect(error).to.be.null
+      expect(ctx.assertProjectWritable).toHaveBeenCalledOnce()
     })
   })
 

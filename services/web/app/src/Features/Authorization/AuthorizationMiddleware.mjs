@@ -187,7 +187,18 @@ async function ensureUserCanDeleteOrResolveThread(req, res, next) {
   return HttpErrorHandler.forbidden(req, res)
 }
 
-async function ensureUserCanWriteProjectContent(req, res, next) {
+async function ensureGitHubBranchWritable(req, res, next) {
+  if (process.env.GITHUB_SYNC_ENABLED?.toLowerCase() === 'true') {
+    const { assertBranchWritable } = await import('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs')
+    try { await assertBranchWritable(_getProjectId(req)) }
+    catch (error) {
+      return res.status(error.status || 503).json({ code: error.code, message: error.message })
+    }
+  }
+  next()
+}
+
+async function ensureUserCanWriteProjectContent(req, res, next, checkBranch = true) {
   const projectId = _getProjectId(req)
   const userId = _getUserId(req)
   const token = TokenAccessHandler.getRequestToken(req, projectId)
@@ -202,7 +213,11 @@ async function ensureUserCanWriteProjectContent(req, res, next) {
       { userId, projectId },
       'allowing user write access to project content'
     )
-    return continueUnlessProjectWritesPaused(req, res, next, projectId)
+    const proceed = () => continueUnlessProjectWritesPaused(req, res, next, projectId)
+    if (checkBranch && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      return ensureGitHubBranchWritable(req, res, proceed)
+    }
+    return proceed()
   }
   logger.debug(
     { userId, projectId },
@@ -346,6 +361,9 @@ function restricted(req, res, next) {
 }
 
 export default {
+  ensureGitHubBranchWritable: expressify(ensureGitHubBranchWritable),
+  // Same Overleaf write ACL, but Sync may receive into a protected branch.
+  ensureUserCanSyncProject: expressify((req, res, next) => ensureUserCanWriteProjectContent(req, res, next, false)),
   ensureUserCanReadMultipleProjects: expressify(
     ensureUserCanReadMultipleProjects
   ),

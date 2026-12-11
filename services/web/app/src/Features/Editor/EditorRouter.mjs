@@ -22,6 +22,11 @@ const rateLimiters = {
 
 export default {
   apply(webRouter, privateApiRouter) {
+    privateApiRouter.get(
+      '/project/:Project_id/github-write-access',
+      AuthenticationController.requirePrivateApiAuth(),
+      EditorHttpController.githubWriteAccess
+    )
     webRouter.post(
       '/project/:Project_id/doc',
       AsyncLocalStorage.middleware,

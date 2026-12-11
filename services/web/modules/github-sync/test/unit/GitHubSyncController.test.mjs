@@ -10,6 +10,8 @@ describe('GitHub branch navigation controller', () => {
     }
     ctx.state = vi.fn().mockResolvedValue({ groupId: 'group' })
     ctx.legacySwitch = vi.fn().mockResolvedValue({ defaultBranchName: 'B' })
+    ctx.merge = vi.fn().mockResolvedValue({ mergeStatus: 'clean' })
+    ctx.acceptHistory = vi.fn().mockResolvedValue({ mergeStatus: 'clean' })
     ctx.graph = vi.fn().mockResolvedValue({ page: { commits: [] } })
     vi.doMock('../../app/src/GitGraph.mjs', () => ({ getGraph: ctx.graph }))
     vi.doMock('../../app/src/BranchProjectManager.mjs', () => ({
@@ -19,7 +21,8 @@ describe('GitHub branch navigation controller', () => {
       default: { getProjectState: ctx.state },
     }))
     vi.doMock('../../app/src/GitMerge.mjs', () => ({
-      doGitMerge: vi.fn(),
+      doGitMerge: ctx.merge,
+      acceptRewrittenHistory: ctx.acceptHistory,
       switchProjectBranch: ctx.legacySwitch,
     }))
     vi.doMock('../../app/src/GitHubSyncHandler.mjs', () => ({ default: {} }))
@@ -61,6 +64,25 @@ describe('GitHub branch navigation controller', () => {
     )
     expect(ctx.res.json).toHaveBeenCalledWith({ projectId: 'branch-b' })
     expect(ctx.legacySwitch).not.toHaveBeenCalled()
+  })
+
+  it('requires a literal confirmation on the separate acceptance endpoint', async ctx => {
+    for (const confirmed of [undefined, false, 'true', 1]) {
+      ctx.req.body = { confirmed, expectedHead: 'a'.repeat(40) }
+      await ctx.controller.acceptHistory(ctx.req, ctx.res, vi.fn())
+      expect(ctx.res.status).toHaveBeenLastCalledWith(400)
+    }
+    expect(ctx.acceptHistory).not.toHaveBeenCalled()
+    ctx.req.body.confirmed = true
+    await ctx.controller.acceptHistory(ctx.req, ctx.res, vi.fn())
+    expect(ctx.acceptHistory).toHaveBeenCalledWith('member', 'branch-a', 'Accept rewritten GitHub history', 'a'.repeat(40))
+  })
+
+  it('does not pass history acceptance through ordinary Sync', async ctx => {
+    ctx.req.body = { confirmed: true, expectedHead: 'a'.repeat(40), message: 'Sync', claimConflictIsResolved: 'true' }
+    await ctx.controller.gitMerge(ctx.req, ctx.res, vi.fn())
+    expect(ctx.merge).toHaveBeenCalledWith('member', 'branch-a', 'Sync', false)
+    expect(ctx.acceptHistory).not.toHaveBeenCalled()
   })
 
   it('never falls back to legacy replacement on a refused grouped request', async ctx => {

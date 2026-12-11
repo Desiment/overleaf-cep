@@ -9,7 +9,7 @@ import TokenManager from './TokenManager.mjs'
 import api from './GitHubApiClient.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
-import { doGitMerge, switchProjectBranch } from './GitMerge.mjs'
+import { doGitMerge, switchProjectBranch, acceptRewrittenHistory } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
 async function getConnectionStatus(req, res) {
@@ -215,7 +215,7 @@ async function gitMerge(req, res) {
   try {
     const userId = SessionManager.getLoggedInUserId(req.session)
     const commitMessage =  req.body?.message || 'Updates from Overleaf'
-    const claimConflictIsResolved = req.body.claimConflictIsResolved
+    const claimConflictIsResolved = req.body?.claimConflictIsResolved === true
 
     const mergeResult = await doGitMerge(userId, projectId, commitMessage, claimConflictIsResolved)
 
@@ -225,7 +225,19 @@ async function gitMerge(req, res) {
     const errStatus  = info?.status || 500
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId }, 'Error syncing project to GitHub')
-    return res.status(errStatus).json({ message: err.message })
+    return res.status(err.status || errStatus).json({ message: err.message, code: err.code })
+  }
+}
+
+async function acceptHistory(req, res) {
+  if (req.body?.confirmed !== true) return res.status(400).json({ message: 'Explicit confirmation is required.' })
+  try {
+    res.json(await acceptRewrittenHistory(
+      SessionManager.getLoggedInUserId(req.session), req.params.project_id,
+      req.body.message || 'Accept rewritten GitHub history', req.body.expectedHead
+    ))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
   }
 }
 
@@ -329,6 +341,7 @@ export default {
   exportProject: expressify(exportProject),
   getMergeOverview: expressify(getMergeOverview),
   gitMerge: expressify(gitMerge),
+  acceptHistory: expressify(acceptHistory),
   changeBranch: expressify(changeBranch),
   listProjectBranches: expressify(listProjectBranches),
   listArchivedDocuments: expressify(listArchivedDocuments),

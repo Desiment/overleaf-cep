@@ -45,6 +45,7 @@ function GitSyncModal({
 }: GitSyncModalProps) {
   const { t } = useTranslation()
   const [commitMessage, setCommitMessage] = useState('')
+  const [acceptedHead, setAcceptedHead] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
   const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -85,6 +86,7 @@ function GitSyncModal({
 
             case 'clean':
             case 'diverged':
+            case 'deleted':
               setModalStatus('merge-overview')
               break
 
@@ -188,6 +190,10 @@ function GitSyncModal({
           commitMessage={commitMessage}
           setCommitMessage={setCommitMessage}
           syncResult={syncResult}
+          onAcceptHistory={head => {
+            setAcceptedHead(head)
+            setModalStatus('run-accept-history')
+          }}
         />
       )}
 
@@ -210,6 +216,7 @@ function GitSyncModal({
       )}
 
       {(modalStatus === 'run-merge' ||
+        modalStatus === 'run-accept-history' ||
         modalStatus === 'run-merge-resolved') && (
         <GitSyncMergeModal
           handleHide={handleHide}
@@ -221,6 +228,7 @@ function GitSyncModal({
           receiveOnly={projectSyncState?.canPush === false}
           setSyncResult={setSyncResult}
           setBusy={setBusy}
+          acceptedHead={acceptedHead}
         />
       )}
 

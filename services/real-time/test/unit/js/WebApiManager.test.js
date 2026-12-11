@@ -1,4 +1,4 @@
-import { vi, describe, beforeEach, it } from 'vitest'
+import { vi, describe, beforeEach, it, expect } from 'vitest'
 import sinon from 'sinon'
 import { RequestFailedError } from '@overleaf/fetch-utils'
 
@@ -31,6 +31,24 @@ describe('WebApiManager', function () {
     }))
 
     ctx.WebApiManager = (await import(modulePath)).default
+  })
+
+  describe('assertProjectWritable', () => {
+    it('uses the authenticated private web endpoint with a bounded timeout', async ctx => {
+      ctx.fetchUtils.fetchJson.resolves({ writable: true })
+      await ctx.WebApiManager.promises.assertProjectWritable(ctx.project_id)
+      const [url, options] = ctx.fetchUtils.fetchJson.firstCall.args
+      expect(url.href).to.equal(`http://web.example.com/project/${ctx.project_id}/github-write-access`)
+      expect(options.basicAuth).to.deep.equal({ user: 'username', password: 'password' })
+      expect(options.signal).to.be.instanceOf(AbortSignal)
+    })
+
+    it('propagates unavailable and denied checks instead of allowing an edit', async ctx => {
+      const error = new Error('protection unavailable')
+      ctx.fetchUtils.fetchJson.rejects(error)
+      const actual = await new Promise(resolve => ctx.WebApiManager.assertProjectWritable(ctx.project_id, resolve))
+      expect(actual).to.equal(error)
+    })
   })
 
   describe('joinProject', function () {

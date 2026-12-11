@@ -15,6 +15,7 @@ import { sameFiles } from './SnapshotFiles.mjs'
 import { loadFilePolicy } from './SyncFilePolicy.mjs'
 import { createGitIgnore } from './GitIgnore.mjs'
 import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
+import { inspectBranch } from './BranchSyncStatus.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -41,6 +42,7 @@ async function getProjectState(userId, projectId) {
     pss = {
       mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
       lastSyncCommit, lastSyncAt, hasIndependentBranches: Boolean(state.groupId),
+      reconciliation: state.reconciliation, conflictPaths: state.conflictPaths,
     }
     pss.hasMultipleBranches = Boolean(state.groupId) &&
       (await GitHubSyncProjectStates.countDocuments({ groupId: state.groupId })) > 1
@@ -69,7 +71,9 @@ async function getProjectState(userId, projectId) {
   const token = await TokenManager.getUserToken(userId)
   // Verify read access. Lack of push access still permits receive-only Sync.
   const repository = await api.getRepository(token, pss.repoFullName)
-  pss.canPush = repository.permissions?.push === true
+  const status = await inspectBranch(token, state)
+  Object.assign(pss, status)
+  pss.canPush = repository.permissions?.push === true && !status.protected && !status.deleted
   pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches && !state.submodulePaths?.length
   return pss
 }
@@ -109,41 +113,29 @@ async function getUserAndOrgs(userId) {
 async function getMergeOverview(userId, projectId) {
   const projectSyncState = await SyncStateManager.getProjectState(projectId)
   if (!projectSyncState) throw new GitNotLinkedError(projectId)
-  const { repoFullName, defaultBranchName, lastSyncCommit, lastSyncVersion, mergeStatus } = projectSyncState
-
-  if (mergeStatus === 'conflict') return null
+  const { repoFullName, lastSyncCommit, lastSyncVersion } = projectSyncState
 
   const token = await TokenManager.getUserToken(userId)
+  const status = await inspectBranch(token, projectSyncState)
+  if (status.deleted) return { ...status, isProjectUpdated: null }
+  if (status.mergeStatus === 'conflict') return null
   const currentVersion = await HistoryManager.latestVersion(projectId.toString())
-  const { hashes, base } = await loadFilePolicy({
-    token, projectId, repoFullName, baseCommit: lastSyncCommit,
-    currentVersion, lastSyncVersion, unimportedPaths: projectSyncState.unimportedPaths,
-    submodulePaths: projectSyncState.submodulePaths,
-  })
-  const isProjectUpdated = !sameFiles(hashes, base)
+  let policy
   try {
-    const commitsAndStatus = await api.listNewCommitsWithStatus(token, repoFullName, defaultBranchName, lastSyncCommit)
-    if(commitsAndStatus.diverged) {
-      await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'diverged' } )
-    }
-    return { ...commitsAndStatus, isProjectUpdated }
-  } catch (err) {
-    if (err instanceof NotFoundError) {
-      // what is the reason of NotFoundError? is it a missing commit or not?
-      let canPush
-      try {
-        canPush = await api.getPushPermission(token, repoFullName)
-      } catch (e) {
-        logger.error({ error: e }, "failed to check push permission")
-        canPush = false
-      }
-      if (!canPush) throw err
-      await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'diverged' } )
-      return { commits: [], diverged: true, isProjectUpdated }
-    } else {
-      throw err
-    }
+    policy = await loadFilePolicy({
+      token, projectId, repoFullName, baseCommit: lastSyncCommit,
+      currentVersion, lastSyncVersion, unimportedPaths: projectSyncState.unimportedPaths,
+      submodulePaths: projectSyncState.submodulePaths,
+    })
+  } catch (error) {
+    if (!status.diverged || !(error instanceof NotFoundError)) throw error
+    // Keep the live rewrite status visible even if its old baseline is gone.
+    // Missing diagnostics must not be presented as "no local changes".
+    return { ...status, isProjectUpdated: null }
   }
+  const { hashes, base } = policy
+  const isProjectUpdated = !sameFiles(hashes, base)
+  return { ...status, isProjectUpdated }
 }
 
 async function importRepo(userId, projectName, repoFullName, defaultBranchName) {

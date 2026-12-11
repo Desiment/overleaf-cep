@@ -92,8 +92,15 @@ export default {
     webRouter.post(
       '/project/:project_id/github-sync/merge',
       AuthenticationController.requireLogin(),
-      AuthorizationMiddleware.ensureUserCanWriteProjectContent,
+      AuthorizationMiddleware.ensureUserCanSyncProject,
       GitHubSyncController.gitMerge
+    )
+
+    webRouter.post(
+      '/project/:project_id/github-sync/accept-history',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanSyncProject,
+      GitHubSyncController.acceptHistory
     )
 
     // The graph is read-only, but requires the viewer's own GitHub read access.

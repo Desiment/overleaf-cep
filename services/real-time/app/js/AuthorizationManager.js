@@ -1,4 +1,5 @@
 import Errors from './Errors.js'
+import WebApiManager from './WebApiManager.js'
 
 const { NotAuthorizedError } = Errors
 
@@ -17,7 +18,10 @@ export default AuthorizationManager = {
     AuthorizationManager._assertClientHasPrivilegeLevel(
       client,
       ['readAndWrite', 'owner'],
-      callback
+      error => {
+        if (error) return callback(error)
+        AuthorizationManager._assertBranchWritable(client, callback)
+      }
     )
   },
 
@@ -25,8 +29,18 @@ export default AuthorizationManager = {
     AuthorizationManager._assertClientHasPrivilegeLevel(
       client,
       ['readAndWrite', 'owner', 'review'],
-      callback
+      error => {
+        if (error) return callback(error)
+        AuthorizationManager._assertBranchWritable(client, callback)
+      }
     )
+  },
+
+  _assertBranchWritable(client, callback) {
+    if (!client.ol_context.github_sync_linked) return callback(null)
+    WebApiManager.assertProjectWritable(client.ol_context.project_id, error => {
+      callback(error ? new NotAuthorizedError() : null)
+    })
   },
 
   _assertClientHasPrivilegeLevel(client, allowedLevels, callback) {
