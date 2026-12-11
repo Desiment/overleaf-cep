@@ -135,6 +135,24 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     expect(ctx.createGroup).not.toHaveBeenCalled()
   })
 
+  it('does not flatten copied dependency files into a new GitHub repository', async ctx => {
+    ctx.getProject.mockResolvedValue({ owner_ref: 'user', rootFolder: [{ folders: [{
+      fileRefs: [{ linkedFileData: { provider: 'github_submodule' } }],
+    }] }] })
+    await assert.rejects(ctx.handler.exportProject('user', 'copy', { name: 'paper' }), { status: 409 })
+    expect(ctx.getUserToken).not.toHaveBeenCalled()
+    expect(ctx.api.createRepo).not.toHaveBeenCalled()
+    expect(ctx.api.uploadBlob).not.toHaveBeenCalled()
+  })
+
+  it('passes dependency roots from import into branch-local sync state', async ctx => {
+    ctx.importProjectAtCommit.mockResolvedValue({ projectId: 'project', lastSyncVersion: 7, submodulePaths: ['vendor/lib'] })
+    await ctx.handler.importRepo('user', 'Paper', 'owner/paper', 'main')
+    expect(ctx.createGroup).toHaveBeenCalledWith('project', ctx.repository, 'main', {
+      lastSyncCommit: 'import-commit', lastSyncVersion: 7, submodulePaths: ['vendor/lib'],
+    }, 'user')
+  })
+
   it('filters initial publication with root and nested ignore rules', async ctx => {
     const files = {
       '.gitignore': '*.aux', 'main.tex': 'main', 'main.aux': 'ignored',

@@ -5,11 +5,12 @@ describe('GitHub branch import API', () => {
   beforeEach(async ctx => {
     ctx.fetchJson = vi.fn()
     ctx.fetchJsonWithResponse = vi.fn()
+    ctx.fetchStreamWithResponse = vi.fn()
     vi.doMock('@overleaf/settings', () => ({ default: {} }))
     vi.doMock('@overleaf/fetch-utils', () => ({
       fetchJson: ctx.fetchJson,
       fetchJsonWithResponse: ctx.fetchJsonWithResponse,
-      fetchStreamWithResponse: vi.fn(),
+      fetchStreamWithResponse: ctx.fetchStreamWithResponse,
       fetchNothing: vi.fn(),
       fetchStream: vi.fn(),
       RequestFailedError: class extends Error {},
@@ -31,6 +32,13 @@ describe('GitHub branch import API', () => {
         }),
       })
     )
+  })
+
+  it('handles both a merged commit and GitHub no-content merge responses', async ctx => {
+    ctx.fetchStreamWithResponse.mockResolvedValue({ response: new Response(JSON.stringify({ sha: 'merged' }), { status: 201 }) })
+    expect(await ctx.api.mergeBranch('token', 'owner/paper', 'temporary', 'remote')).toBe('merged')
+    ctx.fetchStreamWithResponse.mockResolvedValue({ response: new Response(null, { status: 204 }) })
+    expect(await ctx.api.mergeBranch('token', 'owner/paper', 'temporary', 'ancestor')).toBeNull()
   })
 
   it('reads bounded graph history without dropping merge parent metadata', async ctx => {
@@ -97,5 +105,19 @@ describe('GitHub branch import API', () => {
       ctx.api.listBlobsAtCommit('token', 'owner/paper', 'commit'),
       { status: 422 }
     )
+    await assert.rejects(
+      ctx.api.listBlobsAtCommit('token', 'owner/paper', 'commit', true),
+      { status: 422 }
+    )
+  })
+
+  it('preserves gitlinks, modes and sizes for dependency-aware callers', async ctx => {
+    const tree = [
+      { type: 'tree', path: 'vendor', sha: 'tree' },
+      { type: 'commit', path: 'vendor/lib', sha: 'b'.repeat(40), mode: '160000' },
+      { type: 'blob', path: '.gitmodules', sha: 'config', mode: '100644', size: 60 },
+    ]
+    ctx.fetchJson.mockResolvedValue({ tree })
+    expect(await ctx.api.listBlobsAtCommit('owner-token', 'owner/paper', 'commit', true)).toEqual(tree)
   })
 })

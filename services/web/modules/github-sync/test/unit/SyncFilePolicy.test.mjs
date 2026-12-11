@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { gitBlobHash } from '../../app/src/SnapshotFiles.mjs'
+import assert from 'node:assert/strict'
 
 vi.mock('../../app/src/HistoryManager.mjs', () => ({ default: {} }))
 vi.mock('../../app/src/GitHubApiClient.mjs', () => ({ default: {} }))
@@ -16,6 +17,29 @@ async function policy(local, remote = {}, baseline = remote, unimportedPaths) {
 }
 
 describe('Sync file policy', () => {
+  it('preserves virtual gitlinks and excludes materialized sources even after interrupted application', async () => {
+    const config = 'submodule configuration'
+    const local = { '.gitmodules': config, 'vendor/lib/lib.sty': 'private dependency', 'old-dependency/leftover': 'leftover', 'main.tex': 'parent' }
+    const base = { ...hashes({ '.gitmodules': config, 'main.tex': 'parent' }), 'vendor/lib': `gitlink:${'a'.repeat(40)}` }
+    const result = await buildFilePolicy({
+      snapshot: snapshot(local), baseline: snapshot(local), base,
+      submodulePaths: ['old-dependency'], readLocal: async path => Buffer.from(local[path]),
+    })
+    expect(result.hashes).toEqual(base)
+    expect(result.preserved).toEqual({})
+    expect(result.unimportedPaths).toEqual([])
+  })
+
+  it('rejects local changes and deletions of submodule configuration', async () => {
+    const base = { '.gitmodules': gitBlobHash('original'), vendor: 'gitlink:pinned' }
+    for (const local of [{ '.gitmodules': 'changed' }, {}]) {
+      await assert.rejects(buildFilePolicy({
+        snapshot: snapshot(local), baseline: snapshot({ '.gitmodules': 'original' }), base,
+        readLocal: async () => Buffer.from(''),
+      }), { status: 409 })
+    }
+  })
+
   it('excludes only new ignored files, not tracked edits or deletions', async () => {
     const rules = '*.aux\n'
     const remote = { '.gitignore': rules, 'tracked.aux': 'old', 'deleted.aux': 'old' }

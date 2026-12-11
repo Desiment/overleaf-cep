@@ -2,6 +2,7 @@ import HistoryManager from './HistoryManager.mjs'
 import api from './GitHubApiClient.mjs'
 import { createGitIgnore } from './GitIgnore.mjs'
 import { snapshotHashes } from './SnapshotFiles.mjs'
+import { isGitlink, inSubmodule, submoduleError } from './SubmoduleTree.mjs'
 
 export async function readSnapshotFile(projectId, version, path, entry) {
   if (typeof entry?.data?.content === 'string') return Buffer.from(entry.data.content, 'utf8')
@@ -16,16 +17,22 @@ export async function readGitFile(token, repoFullName, commit, path) {
 }
 
 export async function getGitBlobMap(token, repoFullName, commit) {
-  const blobs = await api.listBlobsAtCommit(token, repoFullName, commit)
-  return Object.fromEntries(blobs.map(({ path, sha }) => [path, sha]))
+  const blobs = await api.listBlobsAtCommit(token, repoFullName, commit, true)
+  return Object.fromEntries(blobs.filter(entry => entry.type !== 'tree').map(({ path, sha, type }) => [path, type === 'commit' ? `gitlink:${sha}` : sha]))
 }
 
-export async function buildFilePolicy({ snapshot, baseline, base, unimportedPaths, readLocal, readBase }) {
+export async function buildFilePolicy({ snapshot, baseline, base, unimportedPaths, readLocal, readBase, submodulePaths = [] }) {
+  const roots = Object.keys(base).filter(path => isGitlink(base[path]))
+  snapshot = Object.fromEntries(Object.entries(snapshot).filter(([path]) => !inSubmodule(path, [...roots, ...submodulePaths])))
+  if (roots.length && Object.hasOwn(snapshot, '.gitmodules') &&
+      snapshotHashes(snapshot)['.gitmodules'] !== base['.gitmodules']) {
+    throw submoduleError('Change .gitmodules in GitHub, then Sync. Dependencies are read-only in Overleaf.', 409)
+  }
   // Infer old import omissions once, then retain explicit knowledge separately
   // from receive-only snapshots. Never reinterpret an unpublished deletion as
   // an import omission after lastSyncVersion advances.
   const omitted = (unimportedPaths ?? Object.keys(base).filter(path => !Object.hasOwn(baseline, path)))
-    .filter(path => Object.hasOwn(base, path) && !Object.hasOwn(baseline, path) && !Object.hasOwn(snapshot, path))
+    .filter(path => !isGitlink(base[path]) && Object.hasOwn(base, path) && !Object.hasOwn(baseline, path) && !Object.hasOwn(snapshot, path))
   const omittedSet = new Set(omitted)
   const ignores = await createGitIgnore(
     [...Object.keys(snapshot), ...omitted],
@@ -40,19 +47,25 @@ export async function buildFilePolicy({ snapshot, baseline, base, unimportedPath
     }
   }
   for (const path of omitted) hashes[path] = base[path]
+  for (const path of roots) hashes[path] = base[path]
+  // The gitlink metadata is managed in GitHub, including its .gitmodules file.
+  if (roots.length && base['.gitmodules'] && !hashes['.gitmodules']) {
+    throw submoduleError('Restore .gitmodules before Sync; change submodule configuration in GitHub.', 409)
+  }
   return { hashes, preserved, unimportedPaths: omitted }
 }
 
 export async function loadFilePolicy({
   token, projectId, repoFullName, baseCommit, currentVersion, lastSyncVersion,
   unimportedPaths, snapshot, base,
+  submodulePaths,
 }) {
   snapshot ??= await HistoryManager.getProjectSnapshot(projectId, currentVersion)
   base ??= await getGitBlobMap(token, repoFullName, baseCommit)
   const baseline = currentVersion === lastSyncVersion ? snapshot
     : await HistoryManager.getProjectSnapshot(projectId, lastSyncVersion)
   const policy = await buildFilePolicy({
-    snapshot, baseline, base, unimportedPaths,
+    snapshot, baseline, base, unimportedPaths, submodulePaths,
     readLocal: path => readSnapshotFile(projectId, currentVersion, path, snapshot[path]),
     readBase: path => readGitFile(token, repoFullName, baseCommit, path),
   })

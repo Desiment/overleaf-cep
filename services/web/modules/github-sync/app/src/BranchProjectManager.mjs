@@ -36,6 +36,7 @@ async function createGroup(
     mergeStatus: 'clean',
     lastSyncCommit: syncState.lastSyncCommit,
     lastSyncVersion: syncState.lastSyncVersion,
+    ...(syncState.submodulePaths?.length ? { submodulePaths: syncState.submodulePaths } : {}),
   })
   return group
 }
@@ -130,6 +131,7 @@ async function getOrImportBranch(userId, projectId, branchName) {
         mergeStatus: 'clean',
         lastSyncCommit: commit,
         lastSyncVersion: imported.lastSyncVersion,
+        ...(imported.submodulePaths?.length ? { submodulePaths: imported.submodulePaths } : {}),
       })
       await assertCanRead(userId, group.rootProjectId)
       return imported.projectId

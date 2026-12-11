@@ -1,4 +1,11 @@
 export type LinkedFileData = {
+  github_submodule: {
+    provider: 'github_submodule'
+    repo: string
+    commit: string
+    path: string
+    submodulePath: string
+  }
   url: {
     provider: 'url'
     url: string

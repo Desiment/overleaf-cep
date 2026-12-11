@@ -16,8 +16,19 @@ describe('GitHubProjectImporter', () => {
     ctx.pipeline = vi.fn().mockResolvedValue()
     ctx.fs = {
       createWriteStream: vi.fn().mockReturnValue('file-stream'),
-      promises: { rm: vi.fn().mockResolvedValue() },
+      promises: { rm: vi.fn().mockResolvedValue(), writeFile: vi.fn().mockResolvedValue() },
     }
+    ctx.resolve = vi.fn()
+    ctx.getToken = vi.fn().mockResolvedValue('owner-token')
+    ctx.writeFile = vi.fn().mockResolvedValue()
+    vi.doMock('node:fs/promises', () => ({ default: ctx.fs.promises }))
+    vi.doMock('../../app/src/SubmoduleTree.mjs', async importOriginal => ({
+      ...await importOriginal(), resolveSubmoduleTree: ctx.resolve,
+    }))
+    vi.doMock('../../app/src/TokenManager.mjs', () => ({ default: { getUserToken: ctx.getToken } }))
+    vi.doMock('../../../../app/src/Features/Editor/EditorController.mjs', () => ({
+      default: { promises: { upsertFileWithPath: ctx.writeFile } },
+    }))
     vi.doMock('node:fs', () => ({ default: ctx.fs }))
     vi.doMock('node:stream/promises', () => ({ pipeline: ctx.pipeline }))
     vi.doMock('@overleaf/settings', () => ({
@@ -105,5 +116,32 @@ describe('GitHubProjectImporter', () => {
     await assert.rejects(ctx.importProject(ctx.options), /Import failed/)
     expect(ctx.fs.promises.rm).toHaveBeenCalledTimes(1)
     expect(ctx.latestVersion).not.toHaveBeenCalled()
+  })
+
+  it('rejects inaccessible pinned dependencies with owner credentials before creating an archive or project', async ctx => {
+    ctx.api.listBlobsAtCommit.mockResolvedValue([{ path: 'vendor/lib', type: 'commit', sha: 'b'.repeat(40) }])
+    ctx.resolve.mockImplementation(async ({ tokenFor }) => {
+      expect(await tokenFor('owner/lib', 'b'.repeat(40))).toBe('owner-token')
+      throw new Error('Owner cannot read dependency')
+    })
+    await assert.rejects(ctx.importProject(ctx.options), /Owner cannot read dependency/)
+    expect(ctx.getToken).toHaveBeenCalledExactlyOnceWith('owner')
+    expect(ctx.api.getRepoZipball).not.toHaveBeenCalled()
+    expect(ctx.fs.createWriteStream).not.toHaveBeenCalled()
+    expect(ctx.createProject).not.toHaveBeenCalled()
+    expect(ctx.latestVersion).not.toHaveBeenCalled()
+  })
+
+  it('materializes the prefetched linked files before recording the imported history version', async ctx => {
+    const linkedFileData = { provider: 'github_submodule', repo: 'owner/lib', commit: 'b'.repeat(40), path: 'lib.sty', submodulePath: 'vendor/lib' }
+    ctx.api.listBlobsAtCommit.mockResolvedValue([{ path: 'vendor/lib', type: 'commit', sha: 'b'.repeat(40) }])
+    ctx.resolve.mockResolvedValue({ roots: ['vendor/lib'], files: new Map([
+      ['vendor/lib/lib.sty', { content: Buffer.from('library'), linkedFileData }],
+    ]) })
+    const result = await ctx.importProject(ctx.options)
+    expect(result).toEqual({ projectId: 'fresh-project', lastSyncVersion: 7, submodulePaths: ['vendor/lib'] })
+    expect(ctx.writeFile).toHaveBeenCalledWith('fresh-project', '/vendor/lib/lib.sty', expect.any(String), linkedFileData, 'github', 'owner')
+    expect(ctx.resolve.mock.invocationCallOrder[0]).toBeLessThan(ctx.createProject.mock.invocationCallOrder[0])
+    expect(ctx.writeFile.mock.invocationCallOrder[0]).toBeLessThan(ctx.latestVersion.mock.invocationCallOrder[0])
   })
 })

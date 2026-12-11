@@ -43,6 +43,9 @@ async function updateProjectState(projectId, data) {
 
 async function removeProjectState(projectId) {
   const state = await getProjectState(projectId)
+  if (state?.submodulePaths?.length) {
+    throw Object.assign(new Error('Remove submodules in GitHub and Sync before unlinking this project.'), { status: 409 })
+  }
   if (state?.groupId) {
     const branchCount = await GitHubSyncProjectStates.countDocuments({
       groupId: state.groupId,

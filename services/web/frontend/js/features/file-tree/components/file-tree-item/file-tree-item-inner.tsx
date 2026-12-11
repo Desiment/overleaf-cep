@@ -21,6 +21,7 @@ function FileTreeItemInner({
   isSelected,
   icons,
   onClick,
+  readOnly = false,
 }: {
   id: string
   name: string
@@ -28,6 +29,7 @@ function FileTreeItemInner({
   isSelected: boolean
   icons?: ReactNode
   onClick?: () => void
+  readOnly?: boolean
 }) {
   const { fileTreeReadOnly } = useFileTreeData()
   const { setContextMenuCoords } = useFileTreeMainContext()
@@ -35,14 +37,14 @@ function FileTreeItemInner({
   const { selectedEntityIds } = useFileTreeSelectable()
 
   const hasMenu =
-    !fileTreeReadOnly && isSelected && selectedEntityIds.size === 1
+    !fileTreeReadOnly && !readOnly && isSelected && selectedEntityIds.size === 1
   const showMarkdownBadge =
     useFeatureFlag('markdown-visual') &&
     type !== 'folder' &&
     (name.toLowerCase().endsWith('.md') ||
       name.toLowerCase().endsWith('.markdown'))
 
-  const { dragRef, setIsDraggable } = useDraggable(id)
+  const { dragRef, setIsDraggable } = useDraggable(id, readOnly)
 
   const dragDropItem = useDragDropManager().getMonitor().getItem()
 
@@ -67,6 +69,11 @@ function FileTreeItemInner({
   }, [isSelected, itemRef])
 
   function handleContextMenu(ev: React.MouseEvent<HTMLDivElement>) {
+    if (readOnly) {
+      ev.preventDefault()
+      setContextMenuCoords(null)
+      return
+    }
     if (ev.shiftKey) {
       setContextMenuCoords(null)
       return
@@ -87,7 +94,7 @@ function FileTreeItemInner({
       })}
       role="presentation"
       ref={dragRef}
-      draggable={!isRenaming}
+      draggable={!isRenaming && !readOnly}
       onContextMenu={handleContextMenu}
       data-file-id={id}
       data-file-type={type}

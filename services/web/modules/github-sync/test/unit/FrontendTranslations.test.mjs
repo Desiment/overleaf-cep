@@ -22,6 +22,7 @@ const english = readLocale('en')
 const sources = readSources(
   path.join(webRoot, 'modules/github-sync/frontend/js')
 )
+sources.push(...readSources(path.join(webRoot, 'frontend/js/features/file-view')))
 // Match module-specific locale literals, including both arms of conditional
 // t() arguments. The ordinary JSDOM bootstrap loads unfiltered locale JSON.
 const keys = Object.keys(english).filter(
@@ -56,6 +57,8 @@ describe('GitHub frontend translation bundle', () => {
           'github_receive_only',
           'github_graph_auth',
           'github_graph_unavailable',
+          'github_submodule_imported',
+          'github_submodule_readonly',
         ])
       )
       const bundle = await loadBrowserLocale(locale)

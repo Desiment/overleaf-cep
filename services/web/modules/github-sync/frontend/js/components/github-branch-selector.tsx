@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { getJSON, postJSON } from '@/infrastructure/fetch-json'
+import { getJSON, postJSON, FetchError } from '@/infrastructure/fetch-json'
 import { useEditorManagerContext } from '@/features/ide-react/context/editor-manager-context'
 import OLButton from '@/shared/components/ol/ol-button'
 import OLFormSelect from '@/shared/components/ol/ol-form-select'
@@ -67,7 +67,7 @@ export default function GitHubBranchSelector({
       )
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : t('generic_something_went_wrong')
+        (err instanceof FetchError && err.data?.message) || (err instanceof Error ? err.message : t('generic_something_went_wrong'))
       )
       setBusy(false)
     }

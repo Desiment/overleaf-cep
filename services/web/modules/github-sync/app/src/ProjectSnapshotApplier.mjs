@@ -6,6 +6,9 @@ import { entryHash } from './SnapshotFiles.mjs'
 import EditorController from '../../../../app/src/Features/Editor/EditorController.mjs'
 import ProjectEntityHandler from '../../../../app/src/Features/Project/ProjectEntityHandler.mjs'
 import UpdateMerger from '../../../../app/src/Features/ThirdPartyDataStore/UpdateMerger.mjs'
+import { isGitlink, inSubmodule } from './SubmoduleTree.mjs'
+import { runSubmoduleWrites, writeSubmoduleFile } from './SubmoduleManager.mjs'
+import SyncStateManager from './SyncStateManager.mjs'
 
 export function assertPath(path) {
   if (
@@ -37,7 +40,11 @@ export async function getRenames(token, repoFullName, fromCommit, toCommit) {
     }))
 }
 
-export async function applySnapshot({
+export async function applySnapshot(options) {
+  return runSubmoduleWrites(() => applySnapshotInternal(options))
+}
+
+async function applySnapshotInternal({
   token,
   userId,
   projectId,
@@ -46,7 +53,13 @@ export async function applySnapshot({
   hashes,
   renames = [],
   contents = new Map(),
+  submodules = { roots: [], files: new Map() },
 }) {
+  const oldState = await SyncStateManager.getProjectState(projectId)
+  const oldRoots = oldState?.submodulePaths || []
+  hashes = Object.fromEntries(Object.entries(hashes).filter(([, hash]) => !isGitlink(hash)))
+  for (const [path, file] of submodules.files) hashes[path] = file.hash
+  renames = renames.filter(({ from, to }) => !inSubmodule(from, oldRoots) && !inSubmodule(to, submodules.roots))
   const version = await HistoryManager.latestVersion(projectId)
   const snapshot = {
     ...(await HistoryManager.getProjectSnapshot(projectId, version)),
@@ -68,7 +81,7 @@ export async function applySnapshot({
     delete snapshot[from]
   }
 
-  const { docs, files } =
+  const { docs, files, folders = [] } =
     await ProjectEntityHandler.promises.getAllEntities(projectId)
   // An unrecognized delete/add pair must not silently replace a discussed doc.
   // Pure deletions are archived by the normal editor deletion path.
@@ -130,10 +143,43 @@ export async function applySnapshot({
     }
   }
 
+  // Dependency trees have no editable documents/discussions. Remove obsolete
+  // dependency folders/files first so file↔directory transitions can be applied.
+  // Ordinary project deletions still use the existing discussion-safe flow.
+  const obsoleteFolders = folders.map(({ path }) => path.replace(/^\//, ''))
+    .filter(path => inSubmodule(path, oldRoots) &&
+      !Object.keys(hashes).some(target => target.startsWith(path + '/')))
+    .sort((a, b) => a.length - b.length)
+  const removedFolders = []
+  for (const path of obsoleteFolders) {
+    if (inSubmodule(path, removedFolders)) continue
+    await EditorController.promises.deleteEntityWithPath(projectId, '/' + path, 'github', userId)
+    removedFolders.push(path)
+    for (const oldPath of Object.keys(snapshot)) {
+      if (inSubmodule(oldPath, [path])) delete snapshot[oldPath]
+    }
+  }
+  for (const path of Object.keys(snapshot)) {
+    const wasDependency = inSubmodule(path, oldRoots)
+    const becomesOrdinary = wasDependency && path in hashes && !submodules.files.has(path)
+    if (wasDependency && (!(path in hashes) || becomesOrdinary)) {
+      await EditorController.promises.deleteEntityWithPath(projectId, '/' + path, 'github', userId)
+      delete snapshot[path]
+    }
+  }
+
   // Serialize structural changes; the editor's normal operations keep document
   // IDs, history and ranges. Never install ranges from a GitHub snapshot.
   for (const [path, hash] of Object.entries(hashes)) {
-    if (entryHash(snapshot[path]) === hash) continue
+    const dependency = submodules.files.get(path)
+    const oldFile = files.find(entry => entry.path === '/' + path)?.file
+    if (dependency) {
+      if (entryHash(snapshot[path]) !== hash || JSON.stringify(oldFile?.linkedFileData) !== JSON.stringify(dependency.linkedFileData)) {
+        await writeSubmoduleFile(projectId, userId, path, dependency)
+      }
+      continue
+    }
+    if (entryHash(snapshot[path]) === hash && oldFile?.linkedFileData?.provider !== 'github_submodule') continue
     const stream = contents.has(path)
       ? Readable.from([contents.get(path)])
       : await api.getBlobStream(token, repoFullName, commit, path)
@@ -154,6 +200,9 @@ export async function applySnapshot({
       'github',
       userId
     )
+  }
+  if (submodules.roots.length || oldRoots.length) {
+    await SyncStateManager.updateProjectState(projectId, { submodulePaths: submodules.roots })
   }
   return HistoryManager.latestVersion(projectId)
 }

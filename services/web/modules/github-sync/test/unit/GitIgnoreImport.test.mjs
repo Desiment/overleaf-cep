@@ -36,6 +36,7 @@ describe('Git ignore files in project archives', () => {
     await withArchive({
       'repo/.gitignore': '*.aux', 'repo/chapters/.gitignore': '!keep.aux',
       'repo/main.tex': 'main', 'repo/main.aux': 'skip', 'repo/.git/config': 'skip',
+      'repo/.gitmodules': '[submodule "lib"]\npath = vendor/lib\nurl = ../lib.git',
     }, async (source, destination) => {
       expect(await ctx.archive._isZipTooLarge(source)).toBe(false)
       await ctx.archive.promises.extractZipArchive(source, destination)
@@ -46,6 +47,9 @@ describe('Git ignore files in project archives', () => {
       }
       await assert.rejects(fs.stat(path.join(destination, 'repo/main.aux')), { code: 'ENOENT' })
       await assert.rejects(fs.stat(path.join(destination, 'repo/.git/config')), { code: 'ENOENT' })
+      const modules = path.join(destination, 'repo/.gitmodules')
+      expect(await fs.readFile(modules, 'utf8')).toContain('[submodule "lib"]')
+      expect((await ctx.fileTypes.promises.getType('.gitmodules', modules, null)).binary).toBe(false)
     })
   })
 

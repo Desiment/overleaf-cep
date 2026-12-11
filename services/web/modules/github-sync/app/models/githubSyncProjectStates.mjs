@@ -43,6 +43,7 @@ export const GitHubSyncProjectStatesSchema = new Schema(
     // Undefined on old connections: infer once from the saved local baseline.
     // Keep this separate from lastSyncVersion, which can contain unpublished work.
     unimportedPaths: { type: [String], default: undefined },
+    submodulePaths: { type: [String], default: undefined },
     lastSyncVersion: {
       type: Number,
       default: null,

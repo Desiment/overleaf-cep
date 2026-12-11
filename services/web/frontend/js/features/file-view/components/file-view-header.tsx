@@ -62,6 +62,8 @@ export default function FileViewHeader({ file }: FileViewHeaderProps) {
       fileInfo = <ProjectFilePathProvider file={file} />
     } else if (hasProvider(file, 'project_output_file')) {
       fileInfo = <ProjectOutputFileProvider file={file} />
+    } else if (hasProvider(file, 'github_submodule')) {
+      fileInfo = <GitHubSubmoduleProvider file={file} />
     }
   }
 
@@ -73,12 +75,14 @@ export default function FileViewHeader({ file }: FileViewHeaderProps) {
           <TPRFileViewInfo key={path} file={file} />
         ))}
       <div className="file-view-buttons">
-        {file.linkedFileData && !fileTreeReadOnly && (
-          <FileViewRefreshButton
-            file={file}
-            setRefreshError={setRefreshError}
-          />
-        )}
+        {file.linkedFileData &&
+          !hasProvider(file, 'github_submodule') &&
+          !fileTreeReadOnly && (
+            <FileViewRefreshButton
+              file={file}
+              setRefreshError={setRefreshError}
+            />
+          )}
         <OLButton
           variant="secondary"
           download={file.name}
@@ -115,6 +119,32 @@ export default function FileViewHeader({ file }: FileViewHeaderProps) {
 
 type UrlProviderProps = {
   file: LinkedFile<'url'>
+}
+
+function GitHubSubmoduleProvider({
+  file,
+}: {
+  file: LinkedFile<'github_submodule'>
+}) {
+  const { t } = useTranslation()
+  const { repo, commit, path } = file.linkedFileData
+  const url = `https://github.com/${repo}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`
+  return (
+    <p>
+      <LinkedFileIcon />{' '}
+      <Trans
+        i18nKey="github_submodule_imported"
+        components={[
+          <a key="source" href={url} target="_blank" rel="noopener noreferrer">
+            {repo}
+          </a>,
+        ]}
+        values={{ repo, commit: commit.slice(0, 7), path }}
+      />
+      <br />
+      <span className="small">{t('github_submodule_readonly')}</span>
+    </p>
+  )
 }
 
 function UrlProvider({ file }: UrlProviderProps) {

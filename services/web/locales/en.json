@@ -1,4 +1,6 @@
 {
+  "github_submodule_imported": "Imported from GitHub submodule <0>__repo__ · __path__</0> at __commit__.",
+  "github_submodule_readonly": "Read-only dependency. Update its pinned commit in GitHub, then use project Sync.",
   "1_2_width": "½ width",
   "1_4_width": "¼ width",
   "1_user": "1 user",
@@ -1132,7 +1134,7 @@
   "github_manual_merge_target_prompt": "Manually merge temporary branch <0>__source__</0> into <1>__target__</1> on GitHub, then continue. The temporary branch is retained until the conflict is resolved.",
   "github_view_conflict": "Compare branches on GitHub",
   "github_conflict_requires_push": "A user with GitHub publication access must continue after the manual merge.",
-  "github_branch_import_permission": "Linking this repository allows project members to list and import its branches using your GitHub read access. Your token stays on the server. Publishing with Sync still requires the user's own GitHub account.",
+  "github_branch_import_permission": "Linking this repository allows project members to list and import its branches and read all pinned submodule sources, including private dependencies, using the project owner's GitHub read access. The owner must have access to every dependency for import or Sync. Sources can be downloaded, exported and retained in project history. Tokens stay on the server; publishing still uses the initiating user's GitHub account.",
   "github_branch_unsaved": "Your edits have not been saved yet. Stay in this branch and try again after the connection is restored.",
   "github_branches_local_only": "GitHub branch discovery is unavailable. You can still open branches already imported into Overleaf.",
   "change_github_branch": "Change branch",

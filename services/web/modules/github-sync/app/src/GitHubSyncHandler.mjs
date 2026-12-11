@@ -70,7 +70,7 @@ async function getProjectState(userId, projectId) {
   // Verify read access. Lack of push access still permits receive-only Sync.
   const repository = await api.getRepository(token, pss.repoFullName)
   pss.canPush = repository.permissions?.push === true
-  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches
+  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches && !state.submodulePaths?.length
   return pss
 }
 
@@ -118,6 +118,7 @@ async function getMergeOverview(userId, projectId) {
   const { hashes, base } = await loadFilePolicy({
     token, projectId, repoFullName, baseCommit: lastSyncCommit,
     currentVersion, lastSyncVersion, unimportedPaths: projectSyncState.unimportedPaths,
+    submodulePaths: projectSyncState.submodulePaths,
   })
   const isProjectUpdated = !sameFiles(hashes, base)
   try {
@@ -149,7 +150,7 @@ async function importRepo(userId, projectName, repoFullName, defaultBranchName) 
   const token = await TokenManager.getUserToken(userId)
   const repository = await api.getRepository(token, repoFullName)
   const commit = await api.getBranchHead(token, repository.full_name, defaultBranchName)
-  const { projectId, lastSyncVersion } = await importProjectAtCommit({
+  const { projectId, lastSyncVersion, submodulePaths } = await importProjectAtCommit({
     token,
     ownerId: userId,
     projectName,
@@ -159,14 +160,23 @@ async function importRepo(userId, projectName, repoFullName, defaultBranchName) 
   await BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
     lastSyncCommit: commit,
     lastSyncVersion,
+    ...(submodulePaths ? { submodulePaths } : {}),
   }, userId)
   return projectId
 }
 
 async function exportProject(userId, projectId, repoOptions) {
-  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
+  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1 })
   if (!project || String(project.owner_ref) !== String(userId)) {
     throw Object.assign(new Error('Only the project owner can link a repository'), { status: 403 })
+  }
+  const folders = [...(project.rootFolder || [])]
+  while (folders.length) {
+    const folder = folders.pop()
+    if (folder.fileRefs?.some(file => file.linkedFileData?.provider === 'github_submodule')) {
+      throw Object.assign(new Error('A copied submodule cannot be exported as ordinary files. Import its parent GitHub repository instead.'), { status: 409 })
+    }
+    folders.push(...(folder.folders || []))
   }
   const isLinked = await SyncStateManager.getProjectState(projectId)
   if (isLinked) {

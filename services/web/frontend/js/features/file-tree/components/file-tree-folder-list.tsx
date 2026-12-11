@@ -65,6 +65,7 @@ function FileTreeFolderList({
                 isLinkedFile={
                   doc.linkedFileData && !!doc.linkedFileData.provider
                 }
+                readOnly={doc.linkedFileData?.provider === 'github_submodule'}
               />
             )
           }

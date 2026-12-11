@@ -6,7 +6,8 @@ These stages provide independent branch storage, editor branch navigation,
 shared membership/authorization, shared compiler/spelling settings, and a
 branch-local write pause around Sync using ordinary ShareJS reconnection, and
 the stage-4 happy-path file/discussion integration described below. They do
-**not** implement branch-protection policy or submodules. Historical checkmarks
+**not** implement branch-protection policy. Subsequent read-only submodule
+support is described in [SUBMODULES.md](SUBMODULES.md). Historical checkmarks
 in the requirements are not test results.
 
 New imports and exports use this model. Existing connections are left unchanged;
@@ -60,7 +61,8 @@ branch is fetched with the linking owner's read grant, using the repository ID t
 resolve its current name. Failed imports are not registered as synchronized.
 Access is checked again inside the lock and after import. A changed owner cannot
 inherit the previous owner's grant. Already imported branches require no GitHub
-token. Sync continues to use the initiating user's own token, never this grant.
+token. Main-repository Sync continues to use the initiating user's own token;
+submodule reads use the current project owner's token as described separately.
 
 `listBranches(projectId)` lists locally materialized branches without GitHub calls.
 It is a trusted internal API, not an authorization boundary.
@@ -134,7 +136,8 @@ from the paused history snapshot; a successful local-only publication does not
 re-import that snapshot into Overleaf.
 
 The existing GitHub merge mechanism is retained by explicit user decision:
-create a temporary branch, merge it into the target, delete it after success,
+create a temporary branch, merge and validate there before updating the target,
+delete it after success,
 or leave it for manual conflict resolution. A conflicting merge leaves the local
 documents untouched. Stage 4 does not add a different conflict-resolution UI.
 This temporary branch is an approved exception to the earlier wording of
@@ -188,8 +191,8 @@ in-flight request/reconnect limitations still apply.
   lifecycle implementation; do not bypass the guard by deleting Mongo records.
 - Older stage-1 groups without `importUserId` can reopen local branches but cannot
   import new ones. There is no grant-upgrade UI or automatic migration.
-- Submodule or truncated Git trees are rejected, rather than importing a partial
-  snapshot or treating absent entries as deletions.
+- Truncated Git trees are rejected rather than treating absent entries as
+  deletions. Legacy ungrouped connections must be re-imported to use submodules.
 - There is no crash recovery or multi-service transaction. A failure after project
   creation can leave an unregistered project/group for manual inspection. The
   operation reports failure; it must not be blindly retried as if it succeeded.
@@ -327,5 +330,5 @@ instance. Deployment remains a separate approved operation.
 If the gate fails, stop new imports and investigate. Do not automatically revert
 to the old application against grouped data, drop indexes, remove branches, or
 retry an import with an unknown outcome. Restoration is a separately approved
-operation. Submodule support and the explicitly deferred recovery/policy work
-remain future work.
+operation. Add the separate submodule smoke checks in [SUBMODULES.md](SUBMODULES.md)
+before deploying that feature. Deferred recovery/policy work remains future work.

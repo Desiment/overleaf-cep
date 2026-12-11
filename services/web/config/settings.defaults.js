@@ -870,11 +870,11 @@ module.exports = {
   ),
 
   // case-insensitive file names that is editable (doc) in the editor
-  editableFilenames: [...DEFAULT_EDITABLE_FILENAMES, '.gitignore'],
+  editableFilenames: [...DEFAULT_EDITABLE_FILENAMES, '.gitignore', '.gitmodules'],
 
   fileIgnorePattern:
     process.env.FILE_IGNORE_PATTERN ||
-    '**/{{__MACOSX,.git,.texpadtmp,.R,.venv,venv}{,/**},.!(latexmkrc|gitignore),*.{dvi,aux,log,toc,out,pdfsync,synctex,synctex(busy),fdb_latexmk,fls,nlo,ind,glo,gls,glg,bbl,blg,doc,docx,gz,swp}}',
+    '**/{{__MACOSX,.git,.texpadtmp,.R,.venv,venv}{,/**},.!(latexmkrc|gitignore|gitmodules),*.{dvi,aux,log,toc,out,pdfsync,synctex,synctex(busy),fdb_latexmk,fls,nlo,ind,glo,gls,glg,bbl,blg,doc,docx,gz,swp}}',
 
   validRootDocExtensions: ['tex', 'Rtex', 'ltx', 'Rnw'],
 

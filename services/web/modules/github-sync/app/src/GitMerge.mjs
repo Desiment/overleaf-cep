@@ -1,4 +1,5 @@
 import pLimit from 'p-limit'
+import { randomUUID } from 'node:crypto'
 import Settings from '@overleaf/settings'
 import logger from '@overleaf/logger'
 import SyncStateManager from './SyncStateManager.mjs'
@@ -12,6 +13,7 @@ import DocumentUpdaterHandler from '../../../../app/src/Features/DocumentUpdater
 import { entryHash as getEntryHash, sameFiles } from './SnapshotFiles.mjs'
 import { mergeForReceive } from './ReceiveOnlyMerge.mjs'
 import { loadFilePolicy, preserveLocalFiles, getGitBlobMap, readSnapshotFile, readGitFile } from './SyncFilePolicy.mjs'
+import { withSubmoduleOperation, prepareSubmodules, assertNoSubmoduleCollision } from './SubmoduleManager.mjs'
 
 const SyncLockManager = LockManager.withTimeout(300) // 5 min
 
@@ -26,12 +28,12 @@ export async function doGitMerge(userId, projectId, message, claimConflictIsReso
           '../../../../app/src/Features/Editor/EditorRealTimeController.mjs'
         )
         await EditorRealTimeController.emitToRoom(projectId, 'githubSync:pause')
-        return await doGitMergeWithoutLock(
+        return await withSubmoduleOperation({ projectId }, () => doGitMergeWithoutLock(
           userId,
           projectId,
           message,
           claimConflictIsResolved
-        )
+        ))
       } finally {
         await DocumentUpdaterHandler.promises.resumeProjectWrites(projectId)
       }
@@ -159,6 +161,11 @@ async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIs
   const currentVersion = await HistoryManager.latestVersion(projectId)
   const defaultBranchHead = await api.getBranchHead(token, repoFullName, defaultBranchName)
   const canPush = await api.getPushPermission(token, repoFullName)
+  const dependencies = await prepareSubmodules(token, repoFullName, defaultBranchHead)
+  if (dependencies.roots.length) {
+    const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
+    assertNoSubmoduleCollision(snapshot, projectSyncState.submodulePaths || [], dependencies.roots)
+  }
   if (!canPush && mergeStatus !== 'clean') {
     throw createSyncStateError('Publication access is required to resume conflict resolution.', 403)
   }
@@ -231,6 +238,7 @@ async function resolveCleanSyncState(
     baseCommit: projectSyncState.lastSyncCommit,
     lastSyncVersion: projectSyncState.lastSyncVersion,
     unimportedPaths: projectSyncState.unimportedPaths,
+    submodulePaths: projectSyncState.submodulePaths,
   })
   const { snapshot: localSnapshot, hashes: local, base } = policy
   const remote = defaultBranchHead === projectSyncState.lastSyncCommit
@@ -273,6 +281,7 @@ async function resolveCleanSyncState(
     const lastSyncVersion = await applySnapshot({
       token, userId, projectId, repoFullName, commit: defaultBranchHead,
       hashes: preserveLocalFiles(hashes, policy.preserved), contents, renames,
+      submodules: await prepareSubmodules(token, repoFullName, defaultBranchHead),
     })
     // The marker is the received Git snapshot, NOT a claim that the merged
     // local contents were published. Future Sync compares contents to this SHA.
@@ -333,7 +342,11 @@ async function resolveCleanSyncState(
     token,
     repoFullName,
     defaultBranchName,
-    olBranchHead
+    olBranchHead,
+    {
+      remoteHead: defaultBranchHead,
+      beforePublish: commit => preflightMergedSubmodules(token, repoFullName, commit, projectId, currentVersion, projectSyncState),
+    }
   )
 
   if (conflict) {
@@ -434,6 +447,10 @@ async function resolveConflictSyncState(
     repoFullName,
     defaultBranchName,
     newOlBranchHead,
+    {
+      remoteHead: defaultBranchHead,
+      beforePublish: commit => preflightMergedSubmodules(token, repoFullName, commit, projectId, currentVersion, projectSyncState),
+    }
   )
 
   if (conflict) {
@@ -650,12 +667,16 @@ export async function applyGitSnapshotToProject({ token, userId, projectId, repo
   const policy = await loadFilePolicy({
     token, projectId, repoFullName, currentVersion, baseCommit: fromCommit,
     lastSyncVersion: state.lastSyncVersion, unimportedPaths: state.unimportedPaths,
+    submodulePaths: state.submodulePaths,
   })
   const hashes = await getGitBlobMap(token, repoFullName, lastSyncCommit)
+  const submodules = await prepareSubmodules(token, repoFullName, lastSyncCommit)
+  assertNoSubmoduleCollision(policy.snapshot, state.submodulePaths || [], submodules.roots)
   const renames = await getRenames(token, repoFullName, fromCommit, lastSyncCommit)
   return applySnapshot({
     token, userId, projectId, repoFullName, commit: lastSyncCommit,
     hashes: preserveLocalFiles(hashes, policy.preserved), renames,
+    submodules,
   })
 }
 
@@ -752,7 +773,8 @@ async function mergeWithTempBranch(
   token,
   repoFullName,
   branchName,
-  updateCommit
+  updateCommit,
+  preflight
 ) {
   const tempBranchName = generateBranchName()
 
@@ -764,8 +786,16 @@ async function mergeWithTempBranch(
   )
 
   try {
-    const mergeCommit =
-      await api.mergeBranch(token, repoFullName, branchName, tempBranchName)
+    // Merge the pinned remote head into our temporary branch first. Validate
+    // the resulting dependency graph before advancing the user's branch.
+    // A concurrent remote update is rejected by the non-force ref update.
+    const mergeCommit = preflight
+      ? (await api.mergeBranch(token, repoFullName, tempBranchName, preflight.remoteHead)) || updateCommit
+      : await api.mergeBranch(token, repoFullName, branchName, tempBranchName)
+    if (preflight) {
+      await preflight.beforePublish(mergeCommit)
+      await api.updateBranch(token, repoFullName, branchName, mergeCommit)
+    }
 
     try {
       await api.deleteBranch(token, repoFullName, tempBranchName)
@@ -780,6 +810,14 @@ async function mergeWithTempBranch(
       return { conflict: true, tempBranchName }
     }
     throw err
+  }
+}
+
+async function preflightMergedSubmodules(token, repoFullName, commit, projectId, version, state) {
+  const plan = await prepareSubmodules(token, repoFullName, commit)
+  if (plan.roots.length) {
+    const snapshot = await HistoryManager.getProjectSnapshot(projectId, version)
+    assertNoSubmoduleCollision(snapshot, state.submodulePaths || [], plan.roots)
   }
 }
 
@@ -798,6 +836,7 @@ async function exportChangesToGit({
     policy = await loadFilePolicy({
       token, projectId, repoFullName, baseCommit, currentVersion, lastSyncVersion,
       unimportedPaths: state.unimportedPaths,
+      submodulePaths: state.submodulePaths,
     })
     await SyncStateManager.updateProjectState(projectId, { unimportedPaths: policy.unimportedPaths })
   }
@@ -836,5 +875,5 @@ async function exportChangesToGit({
 function generateBranchName() {
   const d = new Date()
   const pad = n => `${n}`.padStart(2, '0')
-  return `overleaf-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
+  return `overleaf-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}-${randomUUID().slice(0, 8)}`
 }
