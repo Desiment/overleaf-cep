@@ -35,6 +35,10 @@ The CLSI can be configured through the following environment variables:
 
 Further environment variables configure the [metrics module](https://github.com/overleaf/metrics-module)
 
+The internal configurable-build execution foundation and its remaining
+integration work are documented in [SNAPSHOT-BUILDS.md](SNAPSHOT-BUILDS.md).
+It is not yet exposed through the compile API or editor.
+
 ## Installation
 
 The CLSI can be installed and set up as part of the entire [Overleaf stack](https://github.com/overleaf/overleaf) (complete with front end editor and document storage), or it can be run as a standalone service. To run is as a standalone service, first checkout this repository:
