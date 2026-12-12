@@ -383,6 +383,7 @@ const compileAndDownloadPdfSchema = z.object({
 })
 
 const syncTeXBaseQuery = {
+  snapshotBuild: z.literal('true').optional(),
   editorId: z.uuid().optional(),
   buildId: zz.buildId(),
   clsiserverid: zz.clsiServerId().optional(),
@@ -485,6 +486,7 @@ const _CompileController = {
       clsiCacheShard,
       instanceType,
       warnings,
+      snapshotBuild,
     } = await CompileManager.promises
       .compile(projectId, userId, options)
       .catch(error => {
@@ -582,6 +584,7 @@ const _CompileController = {
       status,
       outputFiles,
       ...(warnings ? { warnings } : {}),
+      ...(snapshotBuild ? { snapshotBuild: true } : {}),
       outputFilesArchive,
       compileGroup: limits?.compileGroup,
       clsiServerId,
@@ -833,7 +836,7 @@ const _CompileController = {
   async proxySyncPdf(req, res) {
     const {
       params: { Project_id: projectId },
-      query: { page, h, v, editorId, buildId, clsiserverid: clsiServerId },
+      query: { page, h, v, editorId, buildId, snapshotBuild, clsiserverid: clsiServerId },
     } = parseReq(req, proxySyncPdfSchema, { logOnly: true })
     if (!editorId?.match(/^[a-f0-9-]+$/)) throw new Error('invalid ?editorId')
     if (!buildId?.match(/^[a-f0-9-]+$/)) throw new Error('invalid ?buildId')
@@ -854,7 +857,7 @@ const _CompileController = {
       buildId,
       clsiServerId,
       'pdf',
-      { page, h, v }
+      { page, h, v, ...(snapshotBuild === 'true' ? { snapshotBuild } : {}) }
     )
   },
 
@@ -865,6 +868,7 @@ const _CompileController = {
         file,
         line,
         column,
+        snapshotBuild,
         editorId,
         buildId,
         clsiserverid: clsiServerId,
@@ -898,7 +902,7 @@ const _CompileController = {
       buildId,
       clsiServerId,
       'code',
-      { file, line, column }
+      { file, line, column, ...(snapshotBuild === 'true' ? { snapshotBuild } : {}) }
     )
   },
 

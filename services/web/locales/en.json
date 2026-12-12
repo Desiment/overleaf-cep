@@ -1,4 +1,9 @@
 {
+  "build_warning_synctex_missing": "The PDF was built successfully, but no SyncTeX file was delivered. Navigation between source and PDF is unavailable.",
+  "build_warning_synctex_unavailable": "The PDF is available, but its SyncTeX file could not be mapped to project sources. Navigation between source and PDF is unavailable.",
+  "build_warning_synctex_unmapped": "Some SyncTeX paths are ambiguous or do not refer to source files in this build. Navigation is available only for mapped files. Use absolute snapshot source paths in custom build commands to avoid ambiguity.",
+  "build_warning_log_unavailable": "The optional TeX log could not be collected. The command output is available in the raw log and output files.",
+  "build_command_failed": "The build scenario failed or did not deliver a PDF. Check the command output in the raw log.",
   "build_scenarios": "Build scenarios",
   "build_scenarios_description": "Your selection applies to the next Compile click. Opening this dialog, selecting or editing a scenario does not start a build or Sync.",
   "build_scenarios_selection": "Your selected scenario",

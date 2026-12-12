@@ -232,11 +232,12 @@ describe('CompileController', function () {
     })
 
     it('includes snapshot warnings in the ordinary compile response', async ctx => {
-      ctx.CompileManager.promises.compile.resolves({ status: 'success', outputFiles: ctx.outputFiles, warnings: ['synctex-missing'] })
+      ctx.CompileManager.promises.compile.resolves({ status: 'success', outputFiles: ctx.outputFiles, warnings: ['synctex-missing'], snapshotBuild: true })
       await ctx.CompileController.compile(ctx.req, ctx.res, ctx.next)
       const result = JSON.parse(ctx.res.body)
       expect(result.status).to.equal('success')
       expect(result.warnings).to.deep.equal(['synctex-missing'])
+      expect(result.snapshotBuild).to.equal(true)
       expect(result.outputFiles).to.deep.equal(ctx.outputFiles)
     })
 
@@ -1063,6 +1064,12 @@ describe('CompileController', function () {
   })
 
   describe('proxySyncCode', function () {
+    it('forwards snapshot build identity for source-to-PDF navigation', async ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileManager.promises.syncTeX.resetHistory()
+      await ctx.CompileController.proxySyncCode(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.promises.syncTeX.firstCall.args[2].validatedOptions.snapshotBuild).to.equal('true')
+    })
     let file, line, column, imageName, editorId, buildId, clsiServerId
 
     beforeEach(async function (ctx) {
@@ -1161,6 +1168,12 @@ describe('CompileController', function () {
   })
 
   describe('proxySyncPdf', function () {
+    it('forwards snapshot build identity for PDF-to-source navigation', async ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileManager.promises.syncTeX.resetHistory()
+      await ctx.CompileController.proxySyncPdf(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.promises.syncTeX.firstCall.args[2].validatedOptions.snapshotBuild).to.equal('true')
+    })
     let page, h, v, imageName, editorId, buildId, clsiServerId
 
     beforeEach(async function (ctx) {

@@ -28,11 +28,13 @@ function parseViewOutput(output) {
 /**
  * Parse output from the `synctex edit` command
  */
-function parseEditOutput(output, baseDir) {
-  return _parseOutput(output, (record, label, value) => {
+function parseEditOutput(output, baseDir, resolveFile) {
+  const records = _parseOutput(output, (record, label, value) => {
     switch (label) {
       case 'Input':
-        if (Path.isAbsolute(value)) {
+        if (resolveFile) {
+          record.file = resolveFile(value)
+        } else if (Path.isAbsolute(value)) {
           record.file = Path.relative(baseDir, value)
         } else {
           record.file = value
@@ -46,6 +48,7 @@ function parseEditOutput(output, baseDir) {
         break
     }
   })
+  return resolveFile ? records.filter(record => record.file) : records
 }
 
 /**

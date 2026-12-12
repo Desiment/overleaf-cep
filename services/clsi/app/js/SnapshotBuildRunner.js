@@ -4,6 +4,7 @@ import Settings from '@overleaf/settings'
 import { createBuildPlan } from './BuildPlan.js'
 import { createBuildSnapshot, collectBuildOutput, collectBuildLog } from './BuildSnapshot.js'
 import { buildSandboxOptions, runBuildSandbox } from './BuildSandbox.js'
+import { writeSnapshotMetadata } from './SnapshotSynctex.js'
 
 // Used by the gated snapshot compile adapter. `consume`
 // must copy results to the normal output cache before this function returns.
@@ -51,7 +52,7 @@ export async function runSnapshotBuild(request, consume) {
         failure = error
       }
     }
-    return await consume({
+    const completed = {
       status: failure ? failure.timedout ? 'timeout' : failure.terminated ? 'terminated' : 'failure' : 'success',
       error: failure,
       exitCode: failure?.code ?? output.exitCode,
@@ -59,7 +60,9 @@ export async function runSnapshotBuild(request, consume) {
       warnings: result.warnings,
       // Stable paths inside every build container, not temporary host paths.
       sourceRoot: '/compile',
-    })
+    }
+    await writeSnapshotMetadata(completed, request.resources.map(resource => resource.path), Boolean(request.script))
+    return await consume(completed)
   } finally {
     if (cleanupSafe) await snapshot.dispose()
   }

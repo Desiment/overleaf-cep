@@ -29,6 +29,12 @@ export function handleOutputFiles(
 
   outputFile.editorId = outputFile.editorId || EDITOR_SESSION_ID
   outputFile.clsiCacheShard = data.clsiCacheShard || 'cache'
+  if (data.snapshotBuild) {
+    outputFile.snapshotBuild = true
+    outputFile.snapshotWarnings = data.warnings || []
+    outputFile.synctexAvailable = outputFiles.has('output.synctex.gz') &&
+      !data.warnings?.some(warning => ['synctex-missing', 'synctex-unavailable'].includes(warning))
+  }
 
   // build the URL for viewing the PDF in the preview UI
   const params = new URLSearchParams()
@@ -165,6 +171,39 @@ export async function handleLogFiles(
       accumulateResults({ errors, warnings }, 'BibTeX:')
     } catch (e) {
       // BibLog parsing errors are ignored
+    }
+  }
+
+  const warningKeys: Record<string, string> = {
+    'synctex-missing': 'build_warning_synctex_missing',
+    'synctex-unavailable': 'build_warning_synctex_unavailable',
+    'synctex-unmapped-inputs': 'build_warning_synctex_unmapped',
+    'build-log-unavailable': 'build_warning_log_unavailable',
+  }
+  for (const warning of new Set(data.warnings || [])) {
+    if (!Object.hasOwn(warningKeys, warning)) continue
+    result.logEntries.warnings.push({
+      key: generateEntryKey(), level: 'warning', raw: warning,
+      ruleId: warning, messageKey: warningKeys[warning],
+    })
+  }
+
+  if (data.snapshotBuild) {
+    // Shell output is plain text, not TeX log syntax or HTML. Keep it in the
+    // normal raw-log viewer even when no output.log was delivered.
+    const logs = result.log ? [result.log] : []
+    for (const name of ['output.stdout', 'output.stderr']) {
+      const file = outputFiles.get(name)
+      if (!file) continue
+      const text = await fetchFileWithSizeLimit(buildURL(file, data.pdfDownloadDomain), signal, MAX_LOG_SIZE)
+      if (text) logs.push(`\n--- ${name} ---\n${text}`)
+    }
+    result.log = logs.join('\n') || null
+    if (data.status === 'failure') {
+      result.logEntries.errors.unshift({
+        key: generateEntryKey(), level: 'error', raw: '',
+        ruleId: 'snapshot-build-failed', messageKey: 'build_command_failed',
+      })
     }
   }
 
@@ -313,9 +352,10 @@ async function fetchFileWithSizeLimit(
     const reader = response.body?.pipeThrough(new TextDecoderStream())
     if (reader) {
       for await (const chunk of reader) {
-        result += chunk
-        if (result.length > maxSize) {
+        result += chunk.slice(0, maxSize - result.length)
+        if (result.length >= maxSize) {
           abortController.abort()
+          break
         }
       }
     }

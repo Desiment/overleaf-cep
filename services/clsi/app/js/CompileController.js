@@ -186,6 +186,7 @@ function compile(req, res, next) {
                 status,
                 error: request.build ? error?.message || error || result?.error : error?.message || error,
                 ...(result?.warnings ? { warnings: result.warnings } : {}),
+                ...(result?.snapshotBuild ? { snapshotBuild: true } : {}),
                 baseHistoryVersion,
                 stats,
                 timings,
@@ -251,6 +252,7 @@ function clearCache(req, res, next) {
 const syncFromCodeSchema = z.object({
   params: projectOrUserParamsSchema,
   query: z.strictObject({
+    snapshotBuild: z.literal('true').optional(),
     file: zz.filepath(),
     line: z.coerce.number().int(),
     column: z.coerce.number().int(),
@@ -271,6 +273,7 @@ const syncFromCodeFallbackSchema = z.object({
     user_id: z.string().optional(),
   }),
   query: z.object({
+    snapshotBuild: z.literal('true').optional(),
     file: z.string(),
     line: z.coerce.number(),
     column: z.coerce.number(),
@@ -295,7 +298,7 @@ function syncFromCode(req, res, next) {
     file,
     line,
     column,
-    { imageName, editorId, buildId, compileFromClsiCache },
+    { imageName, editorId, buildId, compileFromClsiCache, ...(query.snapshotBuild === 'true' ? { snapshotBuild: true } : {}) },
     function (error, pdfPositions, downloadedFromCache) {
       if (error) {
         return next(error)
@@ -311,6 +314,7 @@ function syncFromCode(req, res, next) {
 const syncFromPdfSchema = z.object({
   params: projectOrUserParamsSchema,
   query: z.strictObject({
+    snapshotBuild: z.literal('true').optional(),
     page: z.coerce.number().int(),
     h: z.coerce.number(),
     v: z.coerce.number(),
@@ -331,6 +335,7 @@ const syncFromPdfFallbackSchema = z.object({
     user_id: z.string().optional(),
   }),
   query: z.object({
+    snapshotBuild: z.literal('true').optional(),
     page: z.coerce.number(),
     h: z.coerce.number(),
     v: z.coerce.number(),
@@ -355,7 +360,7 @@ function syncFromPdf(req, res, next) {
     page,
     h,
     v,
-    { imageName, editorId, buildId, compileFromClsiCache },
+    { imageName, editorId, buildId, compileFromClsiCache, ...(query.snapshotBuild === 'true' ? { snapshotBuild: true } : {}) },
     function (error, codePositions, downloadedFromCache) {
       if (error) {
         return next(error)

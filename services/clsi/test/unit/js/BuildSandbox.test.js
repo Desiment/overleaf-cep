@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import Path from 'node:path'
 import os from 'node:os'
 import { PassThrough } from 'node:stream'
+import { gzipSync } from 'node:zlib'
 
 describe('snapshot build sandbox', () => {
   beforeEach(async ctx => {
@@ -201,7 +202,7 @@ describe('snapshot build sandbox', () => {
     await ctx.run(ctx.request, async result => {
       expect(result.status).toBe('failure')
       expect(result.exitCode).toBe(42)
-      expect(result.files.map(file => file.path)).toEqual(['output.stdout', 'output.stderr'])
+      expect(result.files.map(file => file.path)).toEqual(['output.stdout', 'output.stderr', 'output.snapshot.json'])
       expect(await fs.readFile(result.files[1].file, 'utf8')).toBe('script failed')
     })
     expect(await fs.readdir(ctx.root)).toEqual([])
@@ -211,7 +212,7 @@ describe('snapshot build sandbox', () => {
     await ctx.run(ctx.request, async result => {
       expect(result.status).toBe('failure')
       expect(result.error.message).toMatch(/output.pdf/)
-      expect(result.files).toHaveLength(2)
+      expect(result.files).toHaveLength(3)
     })
   })
 
@@ -273,7 +274,7 @@ describe('snapshot build sandbox', () => {
       await fs.mkdir(Path.join(source, 'pdf'))
       await fs.mkdir(Path.join(source, 'aux'))
       await fs.writeFile(Path.join(source, 'pdf/output.pdf'), '%PDF-test')
-      await fs.writeFile(Path.join(source, 'aux/output.synctex.gz'), 'archive bytes')
+      await fs.writeFile(Path.join(source, 'aux/output.synctex.gz'), gzipSync('SyncTeX Version:1\nInput:1:/compile/main.tex\nOutput:pdf\nContent:\n!123\n'))
     })
     await ctx.run(request, async result => {
       expect(result.status).toBe('success')

@@ -3,6 +3,7 @@ import { validateSnapshotBuild } from './SnapshotBuildRequest.js'
 import { loadSnapshotResources } from './SnapshotResourceLoader.js'
 import { runSnapshotBuild } from './SnapshotBuildRunner.js'
 import OutputCacheManager from './OutputCacheManager.js'
+import { SNAPSHOT_METADATA } from './SnapshotSynctex.js'
 
 const active = new Map()
 
@@ -69,9 +70,11 @@ export async function compileSnapshot(
       if (interruption) status = interruption.timedout ? 'timedout' : 'terminated'
       return {
         ...cached,
+        outputFiles: cached.outputFiles.filter(file => file.path !== SNAPSHOT_METADATA),
         status,
         error: interruption?.message || result.error?.message,
         warnings: result.warnings,
+        snapshotBuild: true,
         baseHistoryVersion,
       }
     })

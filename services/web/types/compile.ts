@@ -26,6 +26,9 @@ type OutputFileBase = {
 }
 
 type PDFFileBase = OutputFileBase & {
+  snapshotBuild?: boolean
+  snapshotWarnings?: string[]
+  synctexAvailable?: boolean
   clsiCacheShard: string
   contentId: string
   editorId: string
@@ -60,6 +63,8 @@ export type PartiallyProcessedPDFFile = PDFFileBase & {
 export type CompileOutputFile = OutputFileBase | PDFFile
 
 export type CompileResponseData = {
+  snapshotBuild?: boolean
+  warnings?: string[]
   fromCache?: boolean
   status: string
   outputFiles: CompileOutputFile[]

@@ -336,6 +336,7 @@ async function _sendBuiltRequest(projectId, userId, req, options) {
     baseHistoryVersion: compile.baseHistoryVersion,
     instanceType: compile.instanceType,
     ...(compile.warnings ? { warnings: compile.warnings } : {}),
+    ...(compile.snapshotBuild ? { snapshotBuild: true } : {}),
   }
 }
 

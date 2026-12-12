@@ -50,7 +50,7 @@ function PdfLogsEntries({
           id={logEntry.key}
           logEntry={logEntry}
           ruleId={logEntry.ruleId}
-          headerTitle={logEntry.messageComponent ?? logEntry.message}
+          headerTitle={logEntry.messageKey ? t(logEntry.messageKey) : logEntry.messageComponent ?? logEntry.message}
           rawContent={logEntry.content}
           logType={logEntry.type}
           level={logEntry.level}

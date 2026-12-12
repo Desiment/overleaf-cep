@@ -11,6 +11,10 @@ const MODULE_PATH = Path.join(
 
 describe('CompileManager', () => {
   beforeEach(async ctx => {
+    ctx.readSnapshotMetadata = sinon.stub().resolves(null)
+    vi.doMock('../../../app/js/SnapshotSynctex.js', async original => ({
+      ...await original(), readSnapshotMetadata: ctx.readSnapshotMetadata,
+    }))
     ctx.projectId = 'project-id-123'
     ctx.userId = '1234'
     ctx.resources = 'mock-resources'
@@ -737,6 +741,34 @@ describe('CompileManager', () => {
         })
       })
 
+      it('uses the displayed snapshot build mapping and the literal recorded source name', async ctx => {
+        ctx.CommandRunner.canRunSyncTeXInOutputDir.returns(true)
+        ctx.readSnapshotMetadata.resolves({ inputs: [{ input: './source file.tex', file: 'chapters/source file.tex' }] })
+        ctx.fsPromises.stat.resolves(ctx.fileStats)
+        await ctx.CompileManager.promises.syncFromCode(ctx.projectId, ctx.userId, 'chapters/./source file.tex', 8, 2, { buildId: ctx.buildId })
+        expect(ctx.readSnapshotMetadata).to.have.been.calledWith(`${ctx.outputDir}/generated-files/${ctx.buildId}`)
+        expect(ctx.CommandRunner.promises.run).to.have.been.calledWith(
+          `${ctx.projectId}-${ctx.userId}`,
+          ['synctex', 'view', '-i', '8:2:./source file.tex', '-o', '/compile/output.pdf'],
+          `${ctx.outputDir}/generated-files/${ctx.buildId}`
+        )
+      })
+
+      it('does not fall back to another source or local execution for a snapshot build', async ctx => {
+        ctx.readSnapshotMetadata.resolves({ inputs: [] })
+        await assert.rejects(ctx.CompileManager.promises.syncFromCode(ctx.projectId, ctx.userId, ctx.filename, 1, 0, { buildId: ctx.buildId }), /sandboxed/)
+        ctx.CommandRunner.canRunSyncTeXInOutputDir.returns(true)
+        await assert.rejects(ctx.CompileManager.promises.syncFromCode(ctx.projectId, ctx.userId, ctx.filename, 1, 0, { buildId: ctx.buildId }), /not mapped/)
+        expect(ctx.CommandRunner.promises.run).not.to.have.been.called
+      })
+
+      it('does not use a mutable workspace after a snapshot build expires', async ctx => {
+        await assert.rejects(ctx.CompileManager.promises.syncFromCode(ctx.projectId, ctx.userId, ctx.filename, 1, 0, {
+          buildId: ctx.buildId, snapshotBuild: true,
+        }), /metadata expired/)
+        expect(ctx.CommandRunner.promises.run).not.to.have.been.called
+      })
+
       describe('from cache in docker', () => {
         beforeEach(async ctx => {
           ctx.CommandRunner.canRunSyncTeXInOutputDir.returns(true)
@@ -846,6 +878,28 @@ describe('CompileManager', () => {
         ctx.SynctexOutputParser.parseEditOutput
           .withArgs(ctx.commandOutput, ctx.compileDir)
           .returns(ctx.records)
+      })
+
+      it('resolves returned input names with the same cached snapshot manifest', async ctx => {
+        ctx.CommandRunner.canRunSyncTeXInOutputDir.returns(true)
+        ctx.readSnapshotMetadata.resolves({ inputs: [{ input: '/compile/vendor/./lib.tex', file: 'vendor/lib.tex' }] })
+        ctx.fsPromises.stat.resolves(ctx.fileStats)
+        await ctx.CompileManager.promises.syncFromPdf(ctx.projectId, ctx.userId, 1, 2, 3, { buildId: ctx.buildId })
+        const resolveFile = ctx.SynctexOutputParser.parseEditOutput.lastCall.args[2]
+        expect(resolveFile('/compile/vendor/lib.tex')).to.equal('vendor/lib.tex')
+        expect(resolveFile('/another-project/lib.tex')).to.equal(undefined)
+        expect(ctx.CommandRunner.promises.run.firstCall.args[1]).to.deep.equal(['synctex', 'edit', '-o', '1:2:3:/compile/output.pdf'])
+      })
+
+      it('never substitutes a separate workspace cache for missing snapshot SyncTeX', async ctx => {
+        ctx.CommandRunner.canRunSyncTeXInOutputDir.returns(true)
+        ctx.readSnapshotMetadata.resolves({ inputs: [] })
+        ctx.fsPromises.stat.rejects(Object.assign(new Error('missing'), { code: 'ENOENT' }))
+        await assert.rejects(ctx.CompileManager.promises.syncFromPdf(ctx.projectId, ctx.userId, 1, 2, 3, {
+          buildId: ctx.buildId, editorId: '00000000-0000-0000-0000-000000000000', compileFromClsiCache: true,
+        }), /no output directory/)
+        expect(ctx.CLSICacheHandler.downloadOutputDotSynctexFromCompileCache).not.to.have.been.called
+        expect(ctx.CommandRunner.promises.run).not.to.have.been.called
       })
 
       describe('normal case', () => {

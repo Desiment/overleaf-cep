@@ -644,10 +644,12 @@ describe('ClsiManager', function () {
           ctx.Settings.apis.clsi_new.url = 'http://new-clsi.example.com'
           ctx.responseBody.compile.baseHistoryVersion = 12
           ctx.responseBody.compile.warnings = ['synctex-missing']
+          ctx.responseBody.compile.snapshotBuild = true
           const result = await sendHistoryRequest(ctx, { build: {} })
           sinon.assert.calledOnce(ctx.FetchUtils.fetchStringWithResponse)
           sinon.assert.notCalled(ctx.redis.setex)
           expect(result.warnings).to.deep.equal(['synctex-missing'])
+          expect(result.snapshotBuild).to.equal(true)
         })
       })
 

@@ -6,6 +6,7 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import { PassThrough, Readable } from 'node:stream'
 import { promisify } from 'node:util'
+import { gzipSync } from 'node:zlib'
 
 describe('snapshot history to durable output cache', () => {
   beforeEach(async ctx => {
@@ -97,6 +98,23 @@ describe('snapshot history to durable output cache', () => {
     expect(await fs.readdir(ctx.compiles)).toEqual([])
     await assert.rejects(fs.stat(Path.join(ctx.output, ctx.cache.path(result.buildId, 'output.pdf'))), { code: 'ENOENT' })
     expect(await fs.readFile(Path.join(ctx.output, ctx.cache.path(result.buildId, 'output.log')), 'utf8')).toBe('latex log')
+  })
+
+  it('keeps build-specific navigation metadata after deleting the snapshot', async ctx => {
+    const start = ctx.container.start.getMockImplementation()
+    ctx.container.start.mockImplementation(async () => {
+      await start()
+      await fs.writeFile(Path.join(ctx.delivery, 'output.synctex.gz'), gzipSync('SyncTeX Version:1\nInput:1:/compile/main.tex\nOutput:pdf\nContent:\n!123\n'))
+    })
+    const result = await ctx.compile()
+    expect(result.snapshotBuild).toBe(true)
+    expect(result.warnings).toEqual([])
+    expect(result.outputFiles.some(file => file.path === 'output.snapshot.json')).toBe(false)
+    expect(await fs.readdir(ctx.compiles)).toEqual([])
+    const { readSnapshotMetadata, inputForFile, fileForInput } = await import('../../../app/js/SnapshotSynctex.js')
+    const mapping = await readSnapshotMetadata(Path.join(ctx.output, ctx.cache.CACHE_SUBDIR, result.buildId))
+    expect(inputForFile(mapping, 'main.tex')).toBe('/compile/main.tex')
+    expect(fileForInput(mapping, '/compile/./main.tex')).toBe('main.tex')
   })
 
   it('retains the legacy strace archival source outside the public output cache', async ctx => {

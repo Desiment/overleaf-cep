@@ -1,8 +1,9 @@
 # Configurable builds: execution and backend integration
 
-These are the first three local increments for the configurable-build requirements
+These are the first four local increments for the configurable-build requirements
 in `REQUIREMENTS_SIMPLIFIED.md`: isolated execution, gated backend integration,
-and [shared scenario settings/UI](../web/app/src/Features/Compile/BUILD-SCENARIOS.md).
+shared scenario settings/UI, and [warning/log presentation with build-specific
+SyncTeX mapping](../web/app/src/Features/Compile/BUILD-SCENARIOS.md).
 The gated web editor resolves the selected persisted scenario and invokes the CLSI
 runner. Requests without `compile.options.build` retain the legacy CLSI path.
 The new mode is disabled by default and has not been deployed.
@@ -73,8 +74,10 @@ log archival reads the durable output cache; legacy archival still reads its old
 source so private strace files remain archived without becoming public outputs.
 Per-user retention uses the persistent output directory identity. Failure,
 termination and timeout are not reclassified as success merely because a PDF exists.
-Warnings are forwarded through the web manager/controller response, but no browser
-warning presentation is added in this increment.
+Warnings and a `snapshotBuild` marker are forwarded through the web response.
+The browser shows navigation warnings beside the displayed PDF and in the normal
+log panel. Snapshot stdout/stderr are included as plain text in the raw log viewer,
+bounded to 1 MiB per stream; full collected files remain downloadable.
 
 ## Internal contract
 
@@ -121,7 +124,8 @@ Custom execution uses this argv, with no interpolation or placeholder replacemen
 Thus `$1`, `$2`, `$3` are exactly the three specified arguments. The script must
 deliver `output.pdf` and, if available, its matching `output.synctex.gz` to `$3`.
 Overleaf does not choose another PDF in that directory. The script is trusted to
-pair the correct PDF and SyncTeX; this increment does not validate archive content.
+pair the correct PDF and SyncTeX. Header/path validation is described below;
+Overleaf cannot prove that a supplied archive describes the supplied PDF.
 
 Standard execution starts latexmk at `/compile`, with `-jobname=output` and
 `-synctex=1`, without `-cd`. If the snapshot contains root `latexmkrc` or
@@ -185,17 +189,17 @@ work. This API has no durable job-resumption guarantee.
 
 ## What remains before enabling the feature
 
-1. Complete missing-SyncTeX warning display in the PDF/log UI
-   and source↔PDF path mapping. `/compile` is an explicit
-   mapping anchor, not yet a completed navigation integration.
+1. Validate source↔PDF navigation with real TeX/SyncTeX and browser sessions,
+   including detached windows, renamed sources, nested outputs and custom cwd
+   changes. Mapping is implemented locally but CLI execution is mocked in tests.
 2. Verify a build image supplies shell, `make`, `just` and the required LaTeX
    tools, and supports this runner without relying on its old entrypoint.
 3. Add real-container tests for isolation, limits, cancellation, permissions,
    artifact delivery and TeX/SyncTeX behavior. Current Docker tests use mocks;
    they validate requested options and lifecycle, not kernel isolation.
 
-Only scenario persistence and selection are marked locally complete after the UI
-increment; full build delivery/navigation and isolation QA remain partial. No build
+Scenario persistence/selection and successful-PDF/missing-SyncTeX warning behavior
+are marked locally complete; full build delivery/navigation and isolation QA remain partial. No build
 image, infrastructure, production configuration or example teaching repo was
 changed. No Docker daemon was invoked by the new unit tests.
 
@@ -212,7 +216,8 @@ TMPDIR=/tmp/opencode yarn workspace @overleaf/clsi test:unit \
   test/unit/js/Schemas.test.js test/unit/js/HistoryResourceWriter.test.js \
   test/unit/js/OutputFileFinder.test.js test/unit/js/SynctexOutputParser.test.js \
   test/unit/js/SnapshotResourceLoader.test.js test/unit/js/SnapshotBuildRequest.test.js \
-  test/unit/js/SnapshotCompileManager.test.js test/unit/js/SnapshotPipeline.test.js
+  test/unit/js/SnapshotCompileManager.test.js test/unit/js/SnapshotPipeline.test.js \
+  test/unit/js/SnapshotSynctex.test.js
 ```
 
 Backend integration verification on 2026-12-12: **275 tests passed in 16 files**
@@ -231,6 +236,10 @@ pass. These unrelated validation failures are not changed here.
 Web `type-check:backend` is blocked by TS1128 at line 509 of
 `test/unit/src/LinkedFiles/LinkedFilesController.test.mjs`; that file's Git blob
 matches HEAD exactly. It is not modified as part of this build integration.
+
+The subsequent result/navigation increment passes **291 CLSI tests in 17 files**,
+including `SnapshotSynctex.test.js`, and CLSI `types:check`. Its web and browser
+results and release limitations are recorded in [SNAPSHOT-SYNCTEX.md](SNAPSHOT-SYNCTEX.md).
 
 The broader unit run is not green: five unchanged ConversionController tests
 fail, also when run alone with its filesystem and conversion dependencies mocked.

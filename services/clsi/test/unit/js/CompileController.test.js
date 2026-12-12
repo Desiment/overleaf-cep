@@ -128,12 +128,13 @@ describe('CompileController', () => {
     it('preserves successful PDF delivery with a missing-SyncTeX warning', ctx => {
       ctx.request.build = {}
       ctx.CompileManager.doCompileWithLock.callsFake((_req, _stats, _timings, callback) => callback(null, {
-        status: 'success', outputFiles: ctx.output_files, buildId: ctx.buildId, warnings: ['synctex-missing'],
+        status: 'success', outputFiles: ctx.output_files, buildId: ctx.buildId, warnings: ['synctex-missing'], snapshotBuild: true,
       }))
       ctx.CompileController.compile(ctx.req, ctx.res)
       const result = ctx.res.send.firstCall.args[0].compile
       expect(result.status).toBe('success')
       expect(result.warnings).toEqual(['synctex-missing'])
+      expect(result.snapshotBuild).toBe(true)
       expect(result.outputFiles[0].url).toContain('/build/1234-5678/output/output.pdf')
     })
 
@@ -483,6 +484,11 @@ describe('CompileController', () => {
   })
 
   describe('syncFromCode', () => {
+    it('preserves the requirement for snapshot metadata', ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileController.syncFromCode(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.syncFromCode.lastCall.args[5].snapshotBuild).toBe(true)
+    })
     beforeEach(ctx => {
       ctx.file = 'main.tex'
       ctx.line = 42
@@ -519,6 +525,11 @@ describe('CompileController', () => {
   })
 
   describe('syncFromPdf', () => {
+    it('preserves the requirement for snapshot metadata', ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileController.syncFromPdf(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.syncFromPdf.lastCall.args[5].snapshotBuild).toBe(true)
+    })
     beforeEach(ctx => {
       ctx.page = 5
       ctx.h = 100.23

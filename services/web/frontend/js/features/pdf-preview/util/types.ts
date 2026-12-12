@@ -10,6 +10,7 @@ export type LogEntry = {
   line?: number
   ruleId?: string
   message?: string
+  messageKey?: string
   content?: string
   type?: string
   messageComponent?: React.ReactNode

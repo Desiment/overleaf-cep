@@ -128,6 +128,7 @@ async function compile(projectId, userId, options = {}) {
     baseHistoryVersion,
     instanceType,
     warnings,
+    snapshotBuild,
   } = await ClsiManager.promises.sendRequest(
     project,
     projectId,
@@ -149,6 +150,7 @@ async function compile(projectId, userId, options = {}) {
     baseHistoryVersion,
     instanceType,
     ...(warnings ? { warnings } : {}),
+    ...(snapshotBuild ? { snapshotBuild: true } : {}),
   }
 }
 

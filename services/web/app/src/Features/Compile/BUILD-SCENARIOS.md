@@ -92,7 +92,8 @@ fallback. Lifecycle/copy regressions check setting preservation. DOM tests cover
 right-click, disabled rollout, reader selection, script editing, conflicts,
 explicit removal, and the compiler's gated request flag.
 
-Verified locally on 2026-12-12:
+Scenario increment verified locally on 2026-12-12 (later result/navigation checks
+are recorded in [SNAPSHOT-SYNCTEX.md](../../../../../clsi/SNAPSHOT-SYNCTEX.md)):
 
 - 411 backend tests passed across 29 files (GitHub Sync, project authority/copy,
   scenario settings/controllers, CompileManager and ClsiManager).
@@ -117,7 +118,10 @@ older constructor and incorrectly fails the production `instanceof` check.
 
 No live Mongo/Redis, GitHub or Docker service is used by these tests. Before rollout,
 verify real concurrent editors and lifecycle operations, browser/detached-PDF
-behavior, request limits, image tools and container isolation. Warning presentation,
-complete custom-script SyncTeX navigation and real-container QA remain unfinished.
+behavior, request limits, image tools and container isolation. Warning presentation
+and build-specific SyncTeX path mapping are now implemented locally; see
+[SNAPSHOT-SYNCTEX.md](../../../../../clsi/SNAPSHOT-SYNCTEX.md). Real TeX/SyncTeX,
+Docker and detached-window QA remain unfinished; ambiguous custom relative paths
+are reported rather than guessed.
 The existing gate stays disabled by default; no deployment or example teaching
 repository was changed.

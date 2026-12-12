@@ -18,6 +18,7 @@ import Errors from './Errors.js'
 import CommandRunner from './CommandRunner.js'
 import ContentCacheMetrics from './ContentCacheMetrics.js'
 import SynctexOutputParser from './SynctexOutputParser.js'
+import { readSnapshotMetadata, inputForFile, fileForInput } from './SnapshotSynctex.js'
 import CLSICacheHandler from './CLSICacheHandler.js'
 import StatsManager from './StatsManager.js'
 import SafeReader from './SafeReader.js'
@@ -531,7 +532,12 @@ async function syncFromCode(projectId, userId, filename, line, column, opts) {
     projectId,
     userId,
     command,
-    opts
+    opts,
+    metadata => {
+      const input = inputForFile(metadata, filename)
+      if (!input) throw new Errors.NotFoundError('source is not mapped in this build')
+      return ['synctex', 'view', '-i', `${line}:${column}:${input}`, '-o', '/compile/output.pdf']
+    }
   )
   logger.debug(
     { projectId, userId, filename, line, column, command, stdout },
@@ -553,15 +559,18 @@ async function syncFromPdf(projectId, userId, page, h, v, opts) {
     '-o',
     `${page}:${h}:${v}:${outputFilePath}`,
   ]
-  const { stdout, downloadedFromCache } = await _runSynctex(
+  const { stdout, downloadedFromCache, snapshotMetadata } = await _runSynctex(
     projectId,
     userId,
     command,
-    opts
+    opts,
+    () => ['synctex', 'edit', '-o', `${page}:${h}:${v}:/compile/output.pdf`]
   )
   logger.debug({ projectId, userId, page, h, v, stdout }, 'synctex pdf output')
   return {
-    pdfPositions: SynctexOutputParser.parseEditOutput(stdout, baseDir),
+    pdfPositions: snapshotMetadata
+      ? SynctexOutputParser.parseEditOutput(stdout, baseDir, input => fileForInput(snapshotMetadata, input))
+      : SynctexOutputParser.parseEditOutput(stdout, baseDir),
     downloadedFromCache,
   }
 }
@@ -591,7 +600,7 @@ async function _checkFileExists(dir, filename) {
   }
 }
 
-async function _runSynctex(projectId, userId, command, opts) {
+async function _runSynctex(projectId, userId, command, opts, snapshotCommand) {
   const { imageName, editorId, buildId, compileFromClsiCache } = opts
 
   if (imageName && !_isImageNameAllowed(imageName)) {
@@ -623,6 +632,16 @@ async function _runSynctex(projectId, userId, command, opts) {
      */
     async () => {
       let downloadedFromCache = false
+      const snapshotMetadata = buildId ? await readSnapshotMetadata(
+        Path.join(outputDir, OutputCacheManager.CACHE_SUBDIR, buildId)
+      ) : null
+      if (opts.snapshotBuild && !snapshotMetadata) {
+        throw new Errors.NotFoundError('snapshot navigation metadata expired or unavailable')
+      }
+      if (snapshotMetadata) {
+        if (!runInOutputDir) throw new Error('Snapshot navigation requires sandboxed output-directory support')
+        command = snapshotCommand(snapshotMetadata)
+      }
       try {
         await _checkFileExists(directory, 'output.synctex.gz')
         if (compileFromClsiCache) {
@@ -635,7 +654,7 @@ async function _runSynctex(projectId, userId, command, opts) {
       } catch (err) {
         if (
           err instanceof Errors.NotFoundError &&
-          compileFromClsiCache &&
+          !snapshotMetadata && compileFromClsiCache &&
           editorId &&
           buildId
         ) {
@@ -673,6 +692,7 @@ async function _runSynctex(projectId, userId, command, opts) {
         return {
           stdout,
           downloadedFromCache,
+          snapshotMetadata,
         }
       } catch (error) {
         throw OError.tag(error, 'error running synctex', {
