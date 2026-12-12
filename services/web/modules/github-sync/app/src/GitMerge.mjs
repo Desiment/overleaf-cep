@@ -15,6 +15,7 @@ import { loadFilePolicy, preserveLocalFiles, getGitBlobMap, readSnapshotFile, re
 import { withSubmoduleOperation, prepareSubmodules, assertNoSubmoduleCollision } from './SubmoduleManager.mjs'
 import { inspectBranch, assertPublishable, syncError } from './BranchSyncStatus.mjs'
 import { reconcileHistory, assertConflictMerged } from './RewrittenHistory.mjs'
+import { saveDependencyMetadata } from './SubmoduleExport.mjs'
 
 const SyncLockManager = LockManager.withTimeout(300) // 5 min
 
@@ -171,6 +172,11 @@ async function resolveCleanSyncState(
   // Content, not history versions: comments, status changes, reverted edits,
   // and identical changes on both sides must not produce an empty commit.
   if (sameFiles(local, remote)) {
+    // An explicit no-op Sync can record provenance for existing imports too,
+    // without changing files or relying on materialized leaf files for pins.
+    if (projectSyncState.submodulePaths?.length) {
+      await saveDependencyMetadata(projectId, await prepareSubmodules(token, repoFullName, defaultBranchHead))
+    }
     await SyncStateManager.updateProjectState(projectId, {
       lastSyncVersion: currentVersion, lastSyncCommit: defaultBranchHead,
     })

@@ -77,6 +77,28 @@ export async function parseGitmodules(content, tempRoot) {
   } finally { await fs.rm(directory, { recursive: true, force: true }) }
 }
 
+// Rewrite only selected URL keys using Git's config writer. Keep section names,
+// comments and unrelated settings; never execute commands from .gitmodules.
+export async function rewriteGitmoduleUrls(content, urlsByPath, tempRoot) {
+  if (!urlsByPath.size) return content
+  const directory = await fs.mkdtemp(Path.join(tempRoot, 'github-module-urls-'))
+  try {
+    const file = Path.join(directory, 'config')
+    await fs.writeFile(file, content)
+    const options = { cwd: directory, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }
+    const { stdout } = await execFileAsync('git', ['config', '--no-includes', '--file', file,
+      '--null', '--get-regexp', String.raw`^submodule\..*\.path$`], options)
+    for (const entry of stdout.split('\0').filter(Boolean)) {
+      const newline = entry.indexOf('\n')
+      const key = entry.slice(0, newline)
+      const url = urlsByPath.get(entry.slice(newline + 1))
+      if (url) await execFileAsync('git', ['config', '--no-includes', '--file', file,
+        '--replace-all', key.slice(0, -4) + 'url', url], options)
+    }
+    return await fs.readFile(file)
+  } finally { await fs.rm(directory, { recursive: true, force: true }) }
+}
+
 export async function readBoundedBlob(token, repo, commit, path, limit) {
   const stream = await api.getBlobStream(token, repo, commit, path)
   const chunks = []
@@ -92,7 +114,7 @@ export async function readBoundedBlob(token, repo, commit, path, limit) {
 
 // Resolve and stage the entire graph before creating/editing any project.
 // tokenFor must authorize the exact dependency BEFORE its tree or files are read.
-export async function resolveSubmoduleTree({ token, repo, commit, entries, tokenFor, tempRoot,
+export async function resolveSubmoduleTree({ token, repo, commit, entries, tokenFor, tempRoot, rootGitmodules,
   maxFiles, maxBytes, maxDepth = 8, maxModules = 64 }) {
   const plan = { roots: [], modules: [], files: new Map() }
   let count = entries.length
@@ -105,7 +127,8 @@ export async function resolveSubmoduleTree({ token, repo, commit, entries, token
   async function visit(repository, sha, tree, prefix, credential, ancestors) {
     const links = tree.filter(entry => entry.type === 'commit')
     if (!links.length) return
-    const config = await readBoundedBlob(credential, repository, sha, '.gitmodules', Math.min(maxBytes, 1024 * 1024))
+    const config = !prefix && rootGitmodules !== undefined ? rootGitmodules
+      : await readBoundedBlob(credential, repository, sha, '.gitmodules', Math.min(maxBytes, 1024 * 1024))
     const definitions = await parseGitmodules(config, tempRoot)
     for (const link of links) {
       checkSubmodulePath(link.path)
@@ -117,7 +140,7 @@ export async function resolveSubmoduleTree({ token, repo, commit, entries, token
       if (ancestors.has(key) || ancestors.size >= maxDepth) throw submoduleError('Cyclic or too deeply nested GitHub dependencies')
       const root = prefix + link.path
       if (!prefix) plan.roots.push(root)
-      plan.modules.push({ path: root, repo: childRepo, commit: link.sha })
+      plan.modules.push({ path: root, repo: childRepo, commit: link.sha, parentRepo: repository })
       checkLimits()
       const childToken = await tokenFor(childRepo, link.sha)
       const childTree = await api.listBlobsAtCommit(childToken, childRepo, link.sha, true)

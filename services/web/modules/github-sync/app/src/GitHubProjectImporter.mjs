@@ -7,6 +7,7 @@ import ProjectUploadManager from '../../../../app/src/Features/Uploads/ProjectUp
 import HistoryManager from './HistoryManager.mjs'
 import api from './GitHubApiClient.mjs'
 import { withSubmoduleOperation, prepareSubmodules, materializeSubmodules } from './SubmoduleManager.mjs'
+import { dependencyAttributes } from './SubmoduleExport.mjs'
 
 // Always import into a fresh Project. Never populate a new branch by copying
 // another branch's documents, history, discussions or local edits.
@@ -36,6 +37,7 @@ async function importProject({
     const attributes = rootProjectId
       ? { githubSyncRootProjectId: rootProjectId }
       : {}
+    if (dependencies.roots.length) Object.assign(attributes, dependencyAttributes(dependencies))
     const { project } =
       await ProjectUploadManager.promises.createProjectFromZipArchiveWithName(
         ownerId,

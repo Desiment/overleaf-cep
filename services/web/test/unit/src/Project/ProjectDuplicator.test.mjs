@@ -309,6 +309,24 @@ describe('ProjectDuplicator', function () {
     ctx.ProjectDuplicator = (await import(MODULE_PATH)).default
   })
 
+  it('copies dependency pins and empty read-only roots without copying the GitHub connection', async ctx => {
+    ctx.project.readOnlyDependencyPaths = ['vendor/lib', 'vendor/empty']
+    ctx.project.readOnlyDependencies = ctx.project.readOnlyDependencyPaths.map(path => ({
+      path, repo: 'original/lib', commit: 'a'.repeat(40), parentRepo: 'original/paper',
+    }))
+    ctx.project.githubSyncRootProjectId = new ObjectId()
+    await ctx.ProjectDuplicator.promises.duplicate(ctx.owner, ctx.project._id, 'Copy')
+    const attributes = ctx.ProjectCreationHandler.promises.createBlankProject.firstCall.args[2]
+    expect(attributes.readOnlyDependencyPaths).toEqual(ctx.project.readOnlyDependencyPaths)
+    expect(attributes.readOnlyDependencies).toEqual(ctx.project.readOnlyDependencies)
+    expect(attributes.readOnlyDependencies).not.toBe(ctx.project.readOnlyDependencies)
+    expect(attributes.readOnlyDependencies[0]).not.toBe(ctx.project.readOnlyDependencies[0])
+    expect(attributes.githubSyncRootProjectId).toBeUndefined()
+    expect(ctx.ProjectGetter.promises.getProject.firstCall.args[1]).toMatchObject({
+      readOnlyDependencyPaths: true, readOnlyDependencies: true,
+    })
+  })
+
   describe('when the copy succeeds', function () {
     beforeEach(async function (ctx) {
       ctx.newProjectName = 'New project name'

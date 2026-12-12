@@ -135,12 +135,18 @@ describe('GitHubProjectImporter', () => {
   it('materializes the prefetched linked files before recording the imported history version', async ctx => {
     const linkedFileData = { provider: 'github_submodule', repo: 'owner/lib', commit: 'b'.repeat(40), path: 'lib.sty', submodulePath: 'vendor/lib' }
     ctx.api.listBlobsAtCommit.mockResolvedValue([{ path: 'vendor/lib', type: 'commit', sha: 'b'.repeat(40) }])
-    ctx.resolve.mockResolvedValue({ roots: ['vendor/lib'], files: new Map([
+    ctx.resolve.mockResolvedValue({ roots: ['vendor/lib'], modules: [
+      { path: 'vendor/lib', repo: 'owner/lib', commit: 'b'.repeat(40), parentRepo: 'owner/paper' },
+    ], files: new Map([
       ['vendor/lib/lib.sty', { content: Buffer.from('library'), linkedFileData }],
     ]) })
     const result = await ctx.importProject(ctx.options)
     expect(result).toEqual({ projectId: 'fresh-project', lastSyncVersion: 7, submodulePaths: ['vendor/lib'] })
     expect(ctx.writeFile).toHaveBeenCalledWith('fresh-project', '/vendor/lib/lib.sty', expect.any(String), linkedFileData, 'github', 'owner')
+    expect(ctx.createProject.mock.calls[0][3]).toEqual({
+      readOnlyDependencyPaths: ['vendor/lib'],
+      readOnlyDependencies: [{ path: 'vendor/lib', repo: 'owner/lib', commit: 'b'.repeat(40), parentRepo: 'owner/paper' }],
+    })
     expect(ctx.resolve.mock.invocationCallOrder[0]).toBeLessThan(ctx.createProject.mock.invocationCallOrder[0])
     expect(ctx.writeFile.mock.invocationCallOrder[0]).toBeLessThan(ctx.latestVersion.mock.invocationCallOrder[0])
   })

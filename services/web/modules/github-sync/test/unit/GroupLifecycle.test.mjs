@@ -334,6 +334,9 @@ describe('GitHub whole-group lifecycle', () => {
   })
 
   it('unlinks keeping a child with its content, dependencies, shared participants and original group links', async ctx => {
+    ctx.root.readOnlyDependencies = [{ path: 'vendor/lib', repo: 'owner/lib', commit: 'a'.repeat(40), parentRepo: 'owner/paper' }]
+    const childPins = [{ ...ctx.root.readOnlyDependencies[0], commit: 'b'.repeat(40) }]
+    ctx.child.readOnlyDependencies = childPins
     const thirdId = String(new ObjectId())
     ctx.projects.set(thirdId, { _id: new ObjectId(thirdId), githubSyncRootProjectId: new ObjectId(ctx.rootId) })
     ctx.states.push({ projectId: new ObjectId(thirdId), groupId: ctx.group._id })
@@ -344,6 +347,8 @@ describe('GitHub whole-group lifecycle', () => {
     expect(ctx.projects.size).toBe(1)
     expect(ctx.child.overleaf).toBe(history)
     expect(ctx.child.readOnlyDependencyPaths).toEqual(['vendor/lib'])
+    expect(ctx.child.readOnlyDependencies).toEqual(childPins)
+    expect(ctx.child.readOnlyDependencies).not.toEqual(ctx.root.readOnlyDependencies)
     expect(ctx.child.githubSyncRootProjectId).toBeUndefined()
     expect(ctx.child.owner_ref).toEqual(ctx.root.owner_ref)
     expect(ctx.child.collaberator_refs).toEqual(ctx.root.collaberator_refs)

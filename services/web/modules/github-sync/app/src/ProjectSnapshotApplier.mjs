@@ -9,6 +9,7 @@ import UpdateMerger from '../../../../app/src/Features/ThirdPartyDataStore/Updat
 import { isGitlink, inSubmodule } from './SubmoduleTree.mjs'
 import { runSubmoduleWrites, writeSubmoduleFile } from './SubmoduleManager.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
+import { saveDependencyMetadata } from './SubmoduleExport.mjs'
 
 export function assertPath(path) {
   if (
@@ -202,6 +203,7 @@ async function applySnapshotInternal({
     )
   }
   if (submodules.roots.length || oldRoots.length) {
+    await saveDependencyMetadata(projectId, submodules)
     await SyncStateManager.updateProjectState(projectId, { submodulePaths: submodules.roots })
   }
   return HistoryManager.latestVersion(projectId)

@@ -16,6 +16,8 @@ import { loadFilePolicy } from './SyncFilePolicy.mjs'
 import { createGitIgnore } from './GitIgnore.mjs'
 import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
 import { inspectBranch } from './BranchSyncStatus.mjs'
+import { getExportDependencies, prepareDependencyExport } from './SubmoduleExport.mjs'
+import { inSubmodule, submoduleError } from './SubmoduleTree.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -142,21 +144,12 @@ async function importRepo(userId, projectName, repoFullName, defaultBranchName) 
 }
 
 async function exportProject(userId, projectId, repoOptions) {
-  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1, readOnlyDependencyPaths: 1 })
+  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1, readOnlyDependencyPaths: 1, readOnlyDependencies: 1 })
   if (!project || String(project.owner_ref) !== String(userId)) {
     throw Object.assign(new Error('Only the project owner can link a repository'), { status: 403 })
   }
-  if (project.readOnlyDependencyPaths?.length) {
-    throw Object.assign(new Error('Retained dependencies cannot be exported as ordinary files.'), { status: 409 })
-  }
-  const folders = [...(project.rootFolder || [])]
-  while (folders.length) {
-    const folder = folders.pop()
-    if (folder.fileRefs?.some(file => file.linkedFileData?.provider === 'github_submodule')) {
-      throw Object.assign(new Error('A copied submodule cannot be exported as ordinary files. Import its parent GitHub repository instead.'), { status: 409 })
-    }
-    folders.push(...(folder.folders || []))
-  }
+  const dependencies = getExportDependencies(project)
+  const roots = dependencies.map(dependency => dependency.path)
   const isLinked = await SyncStateManager.getProjectState(projectId)
   if (isLinked) {
     throw new OError('Project is already linked to Git server', { projectId })
@@ -164,20 +157,36 @@ async function exportProject(userId, projectId, repoOptions) {
 
   const token = await TokenManager.getUserToken(userId)
 
+  await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
+
+  let currentVersion = await HistoryManager.latestVersion(projectId)
+  let currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
+  const readFile = async path => Buffer.from(
+    await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path), 'base64'
+  )
+  let dependencyExport
+  if (dependencies.length) {
+    if (!currentPaths.paths.includes('.gitmodules')) throw submoduleError('Restore .gitmodules before publishing this copy.', 409)
+    dependencyExport = await prepareDependencyExport(dependencies, readFile, token)
+    if (dependencyExport.changed) {
+      // Canonical URLs must be present locally too, or the next Sync would see
+      // a modified .gitmodules. Use normal editor operations, retaining history.
+      const { Readable } = await import('node:stream')
+      const { default: UpdateMerger } = await import('../../../../app/src/Features/ThirdPartyDataStore/UpdateMerger.mjs')
+      await UpdateMerger.promises.mergeUpdate(userId, projectId, '/.gitmodules', Readable.from([dependencyExport.gitmodules]), 'github')
+      await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
+      currentVersion = await HistoryManager.latestVersion(projectId)
+      currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
+    }
+  }
+  const parentPaths = currentPaths.paths.filter(path => !inSubmodule(path, roots))
+  const ignores = await createGitIgnore(parentPaths, readFile)
   const repository = await api.createRepo(token, repoOptions)
   const { full_name: repoFullName, default_branch: defaultBranchName } = repository
 
-  await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
-
-  const currentVersion = await HistoryManager.latestVersion(projectId)
-  const currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
-  const ignores = await createGitIgnore(currentPaths.paths, async path => Buffer.from(
-    await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path), 'base64'
-  ))
-
   const limit = pLimit(api.maxConcurrency)
   const blobData = await Promise.all(
-    currentPaths.paths.filter(path => !ignores(path)).map((path) =>
+    parentPaths.filter(path => (dependencies.length && path === '.gitmodules') || !ignores(path)).map((path) =>
       limit(async () => {
         const buffer = await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path)
         const sha = await api.uploadBlob(token, repoFullName, buffer)
@@ -186,7 +195,7 @@ async function exportProject(userId, projectId, repoOptions) {
     )
   )
 
-  const tree = await api.createTree(token, repoFullName, blobData)
+  const tree = await api.createTree(token, repoFullName, [...blobData, ...(dependencyExport?.gitlinks || [])])
   const initialCommit = await api.createCommit(token, repoFullName, {
     tree,
     message: 'Initial Overleaf import',
@@ -198,6 +207,7 @@ async function exportProject(userId, projectId, repoOptions) {
   return BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
     lastSyncCommit: initialCommit,
     lastSyncVersion: currentVersion,
+    ...(roots.length ? { submodulePaths: roots } : {}),
   }, userId)
 }
 

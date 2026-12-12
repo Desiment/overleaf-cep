@@ -1011,9 +1011,11 @@ describe('ProjectDeleter', function () {
   })
 
   it('retains standalone dependency boundaries through tombstone and restored-project serialization', ctx => {
-    const record = new DeletedProject({ project: { ...ctx.project, readOnlyDependencyPaths: ['vendor/lib'] } }).toObject()
+    const readOnlyDependencies = [{ path: 'vendor/lib', repo: 'owner/lib', commit: 'a'.repeat(40), parentRepo: 'owner/paper' }]
+    const record = new DeletedProject({ project: { ...ctx.project, readOnlyDependencyPaths: ['vendor/lib'], readOnlyDependencies } }).toObject()
     const restored = new Project(record.project).toObject()
     expect(restored.readOnlyDependencyPaths).toEqual(['vendor/lib'])
+    expect(restored.readOnlyDependencies).toEqual(readOnlyDependencies)
     expect(restored.githubSyncRootProjectId).toBeUndefined()
     expect(restored.overleaf.history.id).toBe(ctx.project.overleaf.history.id)
   })

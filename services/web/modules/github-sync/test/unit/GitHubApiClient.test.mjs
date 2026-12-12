@@ -34,6 +34,22 @@ describe('GitHub branch import API', () => {
     )
   })
 
+  it('creates real gitlinks without changing ordinary blob or deletion entries', async ctx => {
+    ctx.fetchJson.mockResolvedValue({ sha: 'tree' })
+    await ctx.api.createTree('owner-token', 'new-owner/copy', [
+      { path: '.gitmodules', sha: 'config' },
+      { path: 'vendor/lib', sha: 'a'.repeat(40), type: 'commit', mode: '160000' },
+      { path: 'gone.tex', sha: null },
+    ], 'base-tree')
+    expect(ctx.fetchJson).toHaveBeenCalledWith('https://api.github.com/repos/new-owner/copy/git/trees', expect.objectContaining({
+      json: { base_tree: 'base-tree', tree: [
+        { path: '.gitmodules', sha: 'config', type: 'blob', mode: '100644' },
+        { path: 'vendor/lib', sha: 'a'.repeat(40), type: 'commit', mode: '160000' },
+        { path: 'gone.tex', sha: null, type: 'blob', mode: '100644' },
+      ] },
+    }))
+  })
+
   it('handles both a merged commit and GitHub no-content merge responses', async ctx => {
     ctx.fetchStreamWithResponse.mockResolvedValue({ response: new Response(JSON.stringify({ sha: 'merged' }), { status: 201 }) })
     expect(await ctx.api.mergeBranch('token', 'owner/paper', 'temporary', 'remote')).toBe('merged')

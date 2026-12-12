@@ -48,6 +48,8 @@ describe('GitHub Sync with ignored local work', () => {
       maxConcurrency: 3,
     }
     ctx.updateState = vi.fn(async (_id, changes) => Object.assign(ctx.state, changes))
+    ctx.updateDependencyMetadata = vi.fn().mockResolvedValue({ matchedCount: 1 })
+    vi.doMock('../../../../app/src/models/Project.mjs', () => ({ Project: { updateOne: ctx.updateDependencyMetadata } }))
     ctx.history = {
       latestVersion: vi.fn(async () => ctx.version),
       getProjectSnapshot: vi.fn(async (_id, version) => snapshot(version === 1 ? ctx.baseline : ctx.local)),
@@ -400,6 +402,9 @@ describe('GitHub Sync with ignored local work', () => {
     expect(ctx.local['vendor/lib/extra.tex']).toBe('extra')
     expect(ctx.local['main.tex']).toBe('unpublished local edit')
     expect(ctx.linkedData['vendor/lib/lib.sty'].commit).toBe(secondSha)
+    expect(ctx.updateDependencyMetadata.mock.calls.at(-1)[1].$set.readOnlyDependencies).toEqual([
+      { path: 'vendor/lib', repo: 'owner/library', commit: secondSha, parentRepo: 'owner/paper' },
+    ])
     expect(ctx.api.createCommit).not.toHaveBeenCalled()
     expect(ctx.state.lastSyncCommit).toBe('remote')
   })
@@ -476,6 +481,19 @@ describe('GitHub Sync with ignored local work', () => {
     expect(ctx.updater.resumeProjectWrites).toHaveBeenCalledOnce()
   })
 
+  it('records exportable pins on explicit no-op Sync without changing project files or GitHub', async ctx => {
+    existingSubmodule(ctx)
+    const before = { ...ctx.local }
+    await ctx.sync('user', 'project', 'Sync')
+    expect(ctx.updateDependencyMetadata.mock.calls.at(-1)[1].$set.readOnlyDependencies).toEqual([
+      { path: 'vendor/lib', repo: 'owner/library', commit: firstSha, parentRepo: 'owner/paper' },
+    ])
+    expect(ctx.local).toEqual(before)
+    expect(ctx.api.createCommit).not.toHaveBeenCalled()
+    expect(ctx.mergeUpdate).not.toHaveBeenCalled()
+    expect(ctx.editor.upsertFileWithPath).not.toHaveBeenCalled()
+  })
+
   it('materializes a newly added submodule and removes its files when the gitlink is removed', async ctx => {
     ctx.state.groupId = 'group'
     ctx.remote['.gitmodules'] = config
@@ -485,11 +503,18 @@ describe('GitHub Sync with ignored local work', () => {
     await ctx.sync('user', 'project', 'Receive')
     expect(ctx.state.submodulePaths).toEqual(['vendor/lib'])
     expect(ctx.local['vendor/lib/lib.sty']).toBe('library')
+    expect(ctx.updateDependencyMetadata).toHaveBeenLastCalledWith({ _id: 'project' }, { $set: {
+      readOnlyDependencyPaths: ['vendor/lib'],
+      readOnlyDependencies: [{ path: 'vendor/lib', repo: 'owner/library', commit: firstSha, parentRepo: 'owner/paper' }],
+    } })
     ctx.trees.withoutSubmodule = { ...ctx.base }
     ctx.api.getBranchHead.mockResolvedValue('withoutSubmodule')
     await ctx.sync('user', 'project', 'Receive again')
     expect(ctx.local['vendor/lib/lib.sty']).toBeUndefined()
     expect(ctx.state.submodulePaths).toEqual([])
+    expect(ctx.updateDependencyMetadata).toHaveBeenLastCalledWith({ _id: 'project' }, { $set: {
+      readOnlyDependencyPaths: [], readOnlyDependencies: [],
+    } })
     expect(ctx.api.createCommit).not.toHaveBeenCalled()
   })
 

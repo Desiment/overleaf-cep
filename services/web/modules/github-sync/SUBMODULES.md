@@ -1,5 +1,9 @@
 # Read-only GitHub submodules
 
+Subsequent increments add [owner-selected unlink](UNLINK.md) and
+[gitlink-preserving copy publication](SUBMODULE-EXPORT.md). The verification
+results below describe the original submodule increment.
+
 ## Access and visibility
 
 Public and private GitHub dependencies are resolved at the gitlink's pinned
@@ -72,10 +76,10 @@ inspection, but does not publish an unvalidated graph to the target branch.
 
 - Legacy ungrouped connections must be re-imported to use submodules. Existing
   materialized branch navigation still requires no GitHub request.
-- Unlink is blocked while submodules are present, to avoid losing gitlink
-  identity. Remove them in GitHub and Sync first. Existing multi-branch unlink
-  restrictions still apply. Account disconnect/reconnect and the normal editor
-  reconnect path are unchanged.
+- Owner-selected unlink now retains dependency sources, read-only boundaries
+  and available pinned metadata locally. Copy publication requires complete
+  metadata, including empty roots; legacy copies without pins still fail closed.
+  See [UNLINK.md](UNLINK.md) and [SUBMODULE-EXPORT.md](SUBMODULE-EXPORT.md).
 - There is no cross-service transaction or crash recovery. Storage/network
   failure during application can leave a partial update or an unregistered
   imported project; inspect it rather than blindly retrying. This change does

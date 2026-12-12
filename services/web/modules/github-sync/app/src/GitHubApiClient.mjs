@@ -427,8 +427,8 @@ function createTree(token, repoFullName, entries, base_tree) {
       tree: entries.map(e => ({
         path: e.path,
         sha: e.sha,
-        mode: '100644',
-        type: 'blob',
+        mode: e.type === 'commit' ? '160000' : '100644',
+        type: e.type === 'commit' ? 'commit' : 'blob',
       })),
       ...(base_tree && { base_tree }),
     },

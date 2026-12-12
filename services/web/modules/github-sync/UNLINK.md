@@ -75,10 +75,11 @@ remain editable and GitHub branch-protection lookups are not performed on the
 unlinked project. This also fixes dependency-boundary retention for standalone
 snapshots produced by Global Sync's individual branch removal.
 
-The existing no-flattening export guard remains. Direct publication of a project
-with retained dependency boundaries is refused before repository creation,
-including empty dependency roots. Gitlink-preserving publication remains a
-separate requirement, not a feature of this increment.
+The subsequent [gitlink-preserving export increment](SUBMODULE-EXPORT.md) permits
+publication when the branch has complete `readOnlyDependencies` metadata. Unlink
+retains this provenance independently of Sync state, including empty roots.
+Old projects without complete pins remain blocked before repository creation;
+materialized dependency files are never published as ordinary parent files.
 
 ## Limits and verification
 
