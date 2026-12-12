@@ -67,6 +67,16 @@ describe('GitHubBranchSelector', function () {
     await waitFor(() => expect(container.childElementCount).to.equal(0))
   })
 
+  it('offers Global Sync only when the server grants the Sync ACL', async function () {
+    const get = sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canSync: false, branches: ['main'], currentBranch: 'main' })
+    const { rerender } = render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    await screen.findByRole('option', { name: 'main' })
+    expect(screen.queryByRole('button', { name: 'Global Sync' })).not.to.exist
+    get.resolves({ linked: true, canSync: true, branches: ['main'], currentBranch: 'main' })
+    rerender(<GitHubBranchSelector projectId="root" refreshKey={true} />)
+    await screen.findByRole('button', { name: 'Global Sync' })
+  })
+
   it('retains the selector when only local branches are available', async function () {
     sinon
       .stub(fetchJSON, 'getJSON')

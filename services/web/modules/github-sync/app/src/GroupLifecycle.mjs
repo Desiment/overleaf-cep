@@ -3,6 +3,8 @@ import LockManager from '../../../../app/src/infrastructure/LockManager.mjs'
 import { runGroupLifecycle } from '../../../../app/src/Features/Project/ProjectLifecycleContext.mjs'
 import DocumentUpdaterHandler from '../../../../app/src/Features/DocumentUpdater/DocumentUpdaterHandler.mjs'
 import EditorRealTimeController from '../../../../app/src/Features/Editor/EditorRealTimeController.mjs'
+import { SHARED_PROJECT_FIELDS } from '../../../../app/src/Features/Project/ProjectGroupHandler.mjs'
+import TokenGenerator from '../../../../app/src/Features/TokenGenerator/TokenGenerator.mjs'
 
 const locks = LockManager.withTimeout(600)
 const id = value => new ObjectId(String(value))
@@ -138,5 +140,73 @@ export async function expireGroup(manifest) {
       await db.githubSyncProjectStates.deleteMany({ groupId: id(manifest.groupId) })
       await db.githubSyncProjectGroups.deleteOne({ _id: id(manifest.groupId) })
     })
+  })
+}
+
+// Used only after a fresh GitHub listing and explicit owner confirmation. Unlike
+// whole-group deletion, this tombstone restores as an unlinked standalone project.
+export async function deleteRemovedBranch(projectId, groupId, userId, options) {
+  return withGroupLock(groupId, async () => {
+    const { manifest } = await loadGroup(groupId)
+    const targetId = String(projectId)
+    if (!manifest.projectIds.includes(targetId)) throw fail('Project is not a member of this group.')
+    const projects = await db.projects.find({ _id: { $in: manifest.projectIds.map(id) } }).toArray()
+    const root = projects.find(project => String(project._id) === manifest.rootProjectId)
+    if (!root || projects.length !== manifest.projectIds.length || root.githubSyncRootProjectId ||
+      projects.some(project => String(project._id) !== manifest.rootProjectId && String(project.githubSyncRootProjectId) !== manifest.rootProjectId)) {
+      throw fail('All branches must be available with valid authority before removing a branch.')
+    }
+    if (String(root.owner_ref) !== String(userId)) throw Object.assign(new Error('Only the owner can remove a branch.'), { status: 403 })
+    const children = await db.projects.find({ githubSyncRootProjectId: id(manifest.rootProjectId) }, { projection: { _id: 1 } }).toArray()
+    if (!sameMembers(children.map(project => String(project._id)), manifest.projectIds.filter(value => value !== manifest.rootProjectId))) {
+      throw fail('The GitHub project group has unregistered branches.')
+    }
+    const remaining = manifest.projectIds.filter(value => value !== targetId)
+    const replacingRoot = targetId === manifest.rootProjectId && remaining.length > 0
+    const nextRootId = replacingRoot ? remaining[0] : remaining.length ? manifest.rootProjectId : null
+    // The remaining group's existing share links keep working. Give the removed
+    // root new links in its standalone snapshot, avoiding duplicate live tokens
+    // if it is restored later. Children already have their own distinct tokens.
+    let replacementTokens
+    let tagIds = []
+    if (replacingRoot) {
+      const { token, numericPrefix } = TokenGenerator.readAndWriteToken()
+      replacementTokens = {
+        readOnly: await TokenGenerator.promises.generateUniqueReadOnlyToken(),
+        readAndWrite: token, readAndWritePrefix: numericPrefix,
+      }
+      tagIds = (await db.tags.find({ project_ids: id(targetId) }, { projection: { _id: 1 } }).toArray()).map(tag => tag._id)
+    }
+    const { default: ProjectDeleter } = await import('../../../../app/src/Features/Project/ProjectDeleter.mjs')
+    const paused = []
+    try {
+      for (const branchId of manifest.projectIds) {
+        await DocumentUpdaterHandler.promises.pauseProjectWrites(branchId)
+        paused.push(branchId)
+        await EditorRealTimeController.emitToRoom(branchId, 'githubSync:pause')
+      }
+      await runGroupLifecycle({ projectIds: [targetId], access: root, standalone: true, replacementTokens }, () =>
+        ProjectDeleter.promises.deleteProject(targetId, options)
+      )
+      if (replacingRoot) {
+        const shared = {}
+        const unset = { githubSyncRootProjectId: 1 }
+        for (const field of [...SHARED_PROJECT_FIELDS, 'name', 'archived', 'trashed', 'deletedByExternalDataSource']) {
+          if (Object.hasOwn(root, field)) shared[field] = root[field]
+          else unset[field] = 1
+        }
+        // Transfer authority only, never branch files, rootDoc_id or history.
+        await db.projects.updateOne({ _id: id(nextRootId) }, { $set: shared, $unset: unset })
+        await db.projects.updateMany({ githubSyncRootProjectId: id(targetId) }, { $set: { githubSyncRootProjectId: id(nextRootId) } })
+        await db.githubSyncProjectGroups.updateOne({ _id: id(groupId) }, { $set: { rootProjectId: id(nextRootId) } })
+        await db.projectInvites.updateMany({ projectId: id(targetId) }, { $set: { projectId: id(nextRootId) } })
+        if (tagIds.length) await db.tags.updateMany({ _id: { $in: tagIds } }, { $addToSet: { project_ids: id(nextRootId) } })
+      }
+      await db.githubSyncProjectStates.deleteMany({ projectId: id(targetId), groupId: id(groupId) })
+      if (!remaining.length) await db.githubSyncProjectGroups.deleteOne({ _id: id(groupId) })
+      return { rootProjectId: nextRootId }
+    } finally {
+      await Promise.all(paused.map(branchId => DocumentUpdaterHandler.promises.resumeProjectWrites(branchId)))
+    }
   })
 }

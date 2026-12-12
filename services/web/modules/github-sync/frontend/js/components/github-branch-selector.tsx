@@ -9,12 +9,14 @@ import Notification from '@/shared/components/notification'
 import { navigateToBranch } from '../branch-navigation'
 import GitHubDocumentArchive from './github-document-archive'
 import GitHubGitGraph from './github-git-graph'
+import GitHubGlobalSync from './github-global-sync'
 
 type Branches = {
   linked: boolean
   currentBranch?: string
   branches?: string[]
   remoteUnavailable?: boolean
+  canSync?: boolean
 }
 
 export default function GitHubBranchSelector({
@@ -115,6 +117,7 @@ export default function GitHubBranchSelector({
             />
           )}
           <div className="mt-2 d-flex flex-wrap gap-2">
+            {data.canSync && <GitHubGlobalSync projectId={projectId} onRefresh={() => setReload(value => value + 1)} />}
             <GitHubGitGraph projectId={projectId} />
             <GitHubDocumentArchive projectId={projectId} />
           </div>

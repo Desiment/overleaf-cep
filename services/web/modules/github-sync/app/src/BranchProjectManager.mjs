@@ -176,6 +176,7 @@ async function getBranchesForUser(userId, projectId) {
   await assertCanRead(userId, group.rootProjectId)
   return {
     linked: true,
+    canSync: await AuthorizationManager.promises.canUserWriteProjectContent(userId, group.rootProjectId),
     currentBranch: state.defaultBranchName,
     branches: [...names].sort(),
     remoteUnavailable,

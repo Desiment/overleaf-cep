@@ -422,6 +422,52 @@ describe('ProjectDeleter', function () {
       expect(ctx.groupLifecycle.deleteGroup).not.toHaveBeenCalled()
     })
 
+    it('saves removed branches as standalone snapshots with effective participants and branch-local identities', async ctx => {
+      const branch = { ...ctx.project, githubSyncRootProjectId: new ObjectId() }
+      ctx.project.githubSyncRootProjectId = branch.githubSyncRootProjectId
+      ctx.project.toObject = () => ({ ...branch })
+      const access = { ...branch, owner_ref: new ObjectId(), collaberator_refs: [new ObjectId()], tokens: { readOnly: 'shared-link' } }
+      delete access.readOnly_refs
+      ctx.db.githubSyncProjectStates.findOne.resolves({ groupId: new ObjectId() })
+      ctx.ProjectMock.expects('deleteOne').chain('exec').resolves()
+      ctx.DeletedProjectMock.expects('updateOne').withArgs(
+        { 'deleterData.deletedProjectId': ctx.project._id },
+        sinon.match(record => {
+          expect(record.githubSyncGroup).toBeNull()
+          expect(record.project.githubSyncRootProjectId).toBeUndefined()
+          expect(record.project.owner_ref).toEqual(access.owner_ref)
+          expect(record.project.collaberator_refs).toEqual(access.collaberator_refs)
+          expect(record.project.readOnly_refs).toBeUndefined()
+          expect(record.project.tokens).toEqual(branch.tokens)
+          expect(record.project._id).toEqual(branch._id)
+          expect(record.project.overleaf).toEqual(branch.overleaf)
+          expect(record.project.rootFolder).toEqual(branch.rootFolder)
+          return true
+        }), { upsert: true }
+      ).resolves()
+      await ctx.lifecycleContext.runGroupLifecycle({ projectIds: [String(ctx.project._id)], access, standalone: true }, () => ctx.ProjectDeleter.promises.deleteProject(ctx.project._id))
+      ctx.DeletedProjectMock.verify()
+      expect(ctx.groupLifecycle.deleteGroup).not.toHaveBeenCalled()
+    })
+
+    it('uses replacement tokens only in the removed root snapshot, not in the live group ACL', async ctx => {
+      const branch = { ...ctx.project }
+      ctx.project.toObject = () => ({ ...branch })
+      const replacementTokens = { readOnly: 'new-read', readAndWrite: 'new-write', readAndWritePrefix: '123' }
+      ctx.ProjectMock.expects('deleteOne').chain('exec').resolves()
+      ctx.DeletedProjectMock.expects('updateOne').withArgs(
+        { 'deleterData.deletedProjectId': ctx.project._id },
+        sinon.match(record => {
+          expect(record.project.tokens).toEqual(replacementTokens)
+          expect(record.deleterData.deletedProjectReadOnlyToken).toBe(branch.tokens.readOnly)
+          expect(ctx.project.tokens).toEqual(branch.tokens)
+          return true
+        }), { upsert: true }
+      ).resolves()
+      await ctx.lifecycleContext.runGroupLifecycle({ projectIds: [String(ctx.project._id)], access: branch, standalone: true, replacementTokens }, () => ctx.ProjectDeleter.promises.deleteProject(ctx.project._id))
+      ctx.DeletedProjectMock.verify()
+    })
+
     it('should flushProjectToMongoAndDelete in doc updater', async function (ctx) {
       ctx.ProjectMock.expects('deleteOne').chain('exec').resolves()
       ctx.DeletedProjectMock.expects('updateOne').resolves()

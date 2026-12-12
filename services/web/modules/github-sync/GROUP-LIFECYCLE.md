@@ -3,6 +3,7 @@
 This is the first implemented part of the Global Sync/group-lifecycle stage.
 Global Sync, confirmed removal of deleted-remote branches, owner-selected unlink,
 and the separate Git Bridge restriction are not implemented by this increment.
+The subsequent Global Sync increment is documented in [GLOBAL-SYNC.md](GLOBAL-SYNC.md).
 
 ## Whole-project deletion
 

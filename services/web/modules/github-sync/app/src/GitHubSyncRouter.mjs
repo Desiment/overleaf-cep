@@ -103,6 +103,25 @@ export default {
       GitHubSyncController.acceptHistory
     )
 
+    webRouter.post(
+      '/project/:project_id/github-sync/global/plan',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanSyncProject,
+      GitHubSyncController.globalSyncPlan
+    )
+    webRouter.post(
+      '/project/:project_id/github-sync/global/branch',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanSyncProject,
+      GitHubSyncController.globalSyncBranch
+    )
+    webRouter.post(
+      '/project/:project_id/github-sync/global/delete-branch',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanSyncProject,
+      GitHubSyncController.deleteRemovedBranch
+    )
+
     // The graph is read-only, but requires the viewer's own GitHub read access.
     webRouter.get(
       '/project/:project_id/github-sync/graph',

@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('GitHub branch navigation controller', () => {
   beforeEach(async ctx => {
+    ctx.global = { plan: vi.fn().mockResolvedValue({ branches: [] }), syncBranch: vi.fn().mockResolvedValue({ status: 'synced' }), deleteBranch: vi.fn().mockResolvedValue({ rootProjectId: 'root' }) }
+    vi.doMock('../../app/src/GlobalSync.mjs', () => ctx.global)
     ctx.manager = {
       getOrImportBranch: vi.fn().mockResolvedValue('branch-b'),
       getBranchesForUser: vi
@@ -30,7 +32,7 @@ describe('GitHub branch navigation controller', () => {
     vi.doMock('../../app/src/GitHubApiClient.mjs', () => ({ default: {} }))
     vi.doMock(
       '../../../../app/src/Features/Authentication/SessionManager.mjs',
-      () => ({ default: { getLoggedInUserId: () => 'member' } })
+      () => ({ default: { getLoggedInUserId: () => 'member', getSessionUser: () => ({ _id: 'member' }) } })
     )
     vi.doMock(
       '../../../../app/src/Features/Errors/HttpErrorHandler.mjs',
@@ -76,6 +78,43 @@ describe('GitHub branch navigation controller', () => {
     ctx.req.body.confirmed = true
     await ctx.controller.acceptHistory(ctx.req, ctx.res, vi.fn())
     expect(ctx.acceptHistory).toHaveBeenCalledWith('member', 'branch-a', 'Accept rewritten GitHub history', 'a'.repeat(40))
+  })
+
+  it('passes only branch/message to Global Sync, never history or conflict acceptance', async ctx => {
+    ctx.req.body = { branchName: 'main', message: 'Sync', confirmed: true, expectedHead: 'a'.repeat(40), claimConflictIsResolved: true }
+    await ctx.controller.globalSyncBranch(ctx.req, ctx.res, vi.fn())
+    expect(ctx.global.syncBranch).toHaveBeenCalledExactlyOnceWith('member', 'branch-a', 'main', 'Sync')
+    expect(ctx.acceptHistory).not.toHaveBeenCalled()
+  })
+
+  it('requires a literal confirmation and valid target before removing a representation', async ctx => {
+    for (const confirmed of [undefined, false, 'true', 1]) {
+      ctx.req.body = { targetProjectId: 'a'.repeat(24), branchName: 'gone', confirmed }
+      await ctx.controller.deleteRemovedBranch(ctx.req, ctx.res, vi.fn())
+      expect(ctx.res.status).toHaveBeenLastCalledWith(400)
+    }
+    expect(ctx.global.deleteBranch).not.toHaveBeenCalled()
+    for (const targetProjectId of [undefined, 'not-an-id', ['a'.repeat(24)]]) {
+      ctx.req.body = { targetProjectId, branchName: 'gone', confirmed: true }
+      await ctx.controller.deleteRemovedBranch(ctx.req, ctx.res, vi.fn())
+      expect(ctx.res.status).toHaveBeenLastCalledWith(400)
+    }
+    expect(ctx.global.deleteBranch).not.toHaveBeenCalled()
+    ctx.req.body = { targetProjectId: 'a'.repeat(24), branchName: 'gone' }
+    ctx.req.body.confirmed = true
+    await ctx.controller.deleteRemovedBranch(ctx.req, ctx.res, vi.fn())
+    expect(ctx.global.deleteBranch).toHaveBeenCalledExactlyOnceWith('member', 'branch-a', 'a'.repeat(24), 'gone', {
+      deleterUser: { _id: 'member' }, ipAddress: undefined, deletedReason: 'user',
+    })
+  })
+
+  it('plans only on the explicit endpoint and reports authorization errors', async ctx => {
+    await ctx.controller.globalSyncPlan(ctx.req, ctx.res, vi.fn())
+    expect(ctx.global.plan).toHaveBeenCalledExactlyOnceWith('member', 'branch-a')
+    expect(ctx.global.syncBranch).not.toHaveBeenCalled()
+    ctx.global.plan.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }))
+    await ctx.controller.globalSyncPlan(ctx.req, ctx.res, vi.fn())
+    expect(ctx.res.status).toHaveBeenLastCalledWith(403)
   })
 
   it('does not pass history acceptance through ordinary Sync', async ctx => {

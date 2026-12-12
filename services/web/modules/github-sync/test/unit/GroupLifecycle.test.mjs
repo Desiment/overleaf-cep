@@ -6,6 +6,10 @@ const { ObjectId } = mongodb
 
 describe('GitHub whole-group lifecycle', () => {
   beforeEach(async ctx => {
+    vi.doMock('../../../../app/src/Features/TokenGenerator/TokenGenerator.mjs', () => ({ default: {
+      readAndWriteToken: () => ({ token: 'new-write', numericPrefix: '123' }),
+      promises: { generateUniqueReadOnlyToken: async () => 'new-read' },
+    } }))
     ctx.rootId = String(new ObjectId())
     ctx.childId = String(new ObjectId())
     ctx.ownerId = String(new ObjectId())
@@ -21,24 +25,42 @@ describe('GitHub whole-group lifecycle', () => {
     ]
     ctx.deleted = new Map()
     ctx.events = []
+    ctx.contexts = []
     ctx.context = await import('../../../../app/src/Features/Project/ProjectLifecycleContext.mjs')
     ctx.db = {
       githubSyncProjectGroups: {
         findOne: vi.fn(async () => ctx.group),
         deleteOne: vi.fn(async () => { ctx.group = null }),
-        updateOne: vi.fn(async () => { delete ctx.group.importUserId }),
+        updateOne: vi.fn(async (_query, update) => {
+          Object.assign(ctx.group, update.$set)
+          for (const key of Object.keys(update.$unset || {})) delete ctx.group[key]
+        }),
       },
       githubSyncProjectStates: {
         find: vi.fn(() => ({ toArray: async () => ctx.states })),
-        deleteMany: vi.fn(async () => { ctx.states = [] }),
+        deleteMany: vi.fn(async query => {
+          ctx.states = query.projectId ? ctx.states.filter(state => String(state.projectId) !== String(query.projectId)) : []
+        }),
       },
       projects: {
+        updateOne: vi.fn(async (query, update) => {
+          const project = ctx.projects.get(String(query._id))
+          Object.assign(project, update.$set)
+          for (const key of Object.keys(update.$unset || {})) delete project[key]
+        }),
+        updateMany: vi.fn(async (query, update) => {
+          for (const project of ctx.projects.values()) {
+            if (String(project.githubSyncRootProjectId) === String(query.githubSyncRootProjectId)) Object.assign(project, update.$set)
+          }
+        }),
         find: vi.fn(query => ({ toArray: async () => [...ctx.projects.values()].filter(project =>
           query.githubSyncRootProjectId
             ? String(project.githubSyncRootProjectId) === String(query.githubSyncRootProjectId)
             : query._id.$in.some(value => String(value) === String(project._id))
         ) })),
       },
+      tags: { find: vi.fn(() => ({ toArray: async () => [{ _id: 'tag' }] })), updateMany: vi.fn().mockResolvedValue() },
+      projectInvites: { updateMany: vi.fn().mockResolvedValue() },
       deletedProjects: {
         find: vi.fn(query => ({ toArray: async () => [...ctx.deleted.values()].filter(record =>
           query['deleterData.deletedProjectId'].$in.some(value => String(value) === String(record.deleterData.deletedProjectId))
@@ -48,7 +70,8 @@ describe('GitHub whole-group lifecycle', () => {
     ctx.deleter = {
       deleteProject: vi.fn(async projectId => {
         const context = ctx.context.lifecycleFor(projectId)
-        expect(context.recovery).toEqual(ctx.manifest)
+        ctx.contexts.push(context)
+        if (!context.standalone) expect(context.recovery).toEqual(ctx.manifest)
         expect(context.access).toBe(ctx.root)
         expect(ctx.projects.has(ctx.rootId)).toBe(true)
         ctx.events.push(['delete', projectId])
@@ -226,5 +249,73 @@ describe('GitHub whole-group lifecycle', () => {
       expect(ctx.context.lifecycleFor(ctx.rootId)).toBeTruthy()
       expect(ctx.context.lifecycleFor(String(new ObjectId()))).toBeUndefined()
     })
+  })
+
+  it('removes just a confirmed child and retains every other branch state', async ctx => {
+    const result = await ctx.lifecycle.deleteRemovedBranch(ctx.childId, ctx.groupId, ctx.ownerId, {})
+    expect(result).toEqual({ rootProjectId: ctx.rootId })
+    expect(ctx.events).toEqual([['delete', ctx.childId]])
+    expect(ctx.states).toHaveLength(1)
+    expect(String(ctx.states[0].projectId)).toBe(ctx.rootId)
+    expect(ctx.deleted.get(ctx.childId).githubSyncGroup).toBeUndefined()
+    expect(ctx.db.projects.updateOne).not.toHaveBeenCalled()
+    expect(ctx.group.importUserId).toBeDefined()
+  })
+
+  it('promotes a surviving branch without changing its files, history or Sync state when the root is removed', async ctx => {
+    ctx.root.archived = [new ObjectId(ctx.ownerId)]
+    ctx.root.trashed = [new ObjectId()]
+    ctx.child.rootFolder = [{ name: 'branch-local-tree' }]
+    ctx.child.rootDoc_id = new ObjectId()
+    const rootDocId = ctx.child.rootDoc_id
+    ctx.child.readOnly_refs = [new ObjectId()]
+    const thirdId = String(new ObjectId())
+    const third = { _id: new ObjectId(thirdId), githubSyncRootProjectId: new ObjectId(ctx.rootId) }
+    ctx.projects.set(thirdId, third)
+    ctx.states.push({ projectId: new ObjectId(thirdId), groupId: ctx.group._id, lastSyncCommit: 'third-base' })
+    const result = await ctx.lifecycle.deleteRemovedBranch(ctx.rootId, ctx.groupId, ctx.ownerId, {})
+    expect(result.rootProjectId).toBe(ctx.childId)
+    expect(ctx.events).toEqual([['delete', ctx.rootId]])
+    expect(String(ctx.group.rootProjectId)).toBe(ctx.childId)
+    expect(String(ctx.child.owner_ref)).toBe(ctx.ownerId)
+    expect(ctx.child.collaberator_refs).toEqual(ctx.root.collaberator_refs)
+    expect(ctx.child.archived).toEqual(ctx.root.archived)
+    expect(ctx.child.trashed).toEqual(ctx.root.trashed)
+    expect(ctx.child.tokens).toEqual(ctx.root.tokens)
+    expect(ctx.child.githubSyncRootProjectId).toBeUndefined()
+    expect(ctx.child.readOnly_refs).toBeUndefined()
+    expect(ctx.child.rootFolder).toEqual([{ name: 'branch-local-tree' }])
+    expect(ctx.child.rootDoc_id).toEqual(rootDocId)
+    expect(ctx.contexts[0]).toMatchObject({ standalone: true, replacementTokens: { readOnly: 'new-read', readAndWrite: 'new-write', readAndWritePrefix: '123' } })
+    expect(String(third.githubSyncRootProjectId)).toBe(ctx.childId)
+    expect(ctx.child.overleaf.history.id).toBe('child-history')
+    expect(ctx.states[0]).toMatchObject({ lastSyncCommit: 'child-base', unmergedBranchHead: 'proposal', submodulePaths: ['vendor/lib'] })
+    expect(ctx.db.projectInvites.updateMany).toHaveBeenCalledWith({ projectId: new ObjectId(ctx.rootId) }, { $set: { projectId: new ObjectId(ctx.childId) } })
+    expect(ctx.db.tags.updateMany).toHaveBeenCalledWith({ _id: { $in: ['tag'] } }, { $addToSet: { project_ids: new ObjectId(ctx.childId) } })
+    expect(ctx.updater.resumeProjectWrites).toHaveBeenCalledTimes(3)
+  })
+
+  it('removes the empty connection when the last representation is deleted', async ctx => {
+    ctx.states.pop()
+    ctx.projects.delete(ctx.childId)
+    const result = await ctx.lifecycle.deleteRemovedBranch(ctx.rootId, ctx.groupId, ctx.ownerId, {})
+    expect(result.rootProjectId).toBeNull()
+    expect(ctx.group).toBeNull()
+    expect(ctx.states).toEqual([])
+    expect(ctx.deleted.get(ctx.rootId).githubSyncGroup).toBeUndefined()
+  })
+
+  it('rechecks the current owner under the lifecycle lock', async ctx => {
+    await assert.rejects(ctx.lifecycle.deleteRemovedBranch(ctx.childId, ctx.groupId, String(new ObjectId()), {}), { status: 403 })
+    expect(ctx.deleter.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('does not migrate the root or discard Sync state if native deletion fails', async ctx => {
+    ctx.deleter.deleteProject.mockRejectedValue(new Error('native deletion failed'))
+    await assert.rejects(ctx.lifecycle.deleteRemovedBranch(ctx.rootId, ctx.groupId, ctx.ownerId, {}), /native deletion failed/)
+    expect(ctx.db.projects.updateOne).not.toHaveBeenCalled()
+    expect(ctx.db.githubSyncProjectStates.deleteMany).not.toHaveBeenCalled()
+    expect(ctx.updater.resumeProjectWrites).toHaveBeenCalledTimes(2)
+    expect(ctx.context.lifecycleFor(ctx.rootId)).toBeUndefined()
   })
 })

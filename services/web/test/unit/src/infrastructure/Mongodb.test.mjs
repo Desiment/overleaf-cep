@@ -228,6 +228,12 @@ describe('auxiliary cluster support', function () {
   }
 
   describe('when no auxiliary cluster is configured', function () {
+    it('exposes the native GitHub group collection used by project lifecycle operations', async function () {
+      const { db } = await loadModule(undefined)
+      expect(db.githubSyncProjectGroups).toBeDefined()
+      expect(db.githubSyncProjectGroups).toBe(collectionsByUrl[MAIN_URL].get('githubSyncProjectGroups'))
+    })
+
     it('only creates a client for the main cluster', async function () {
       await loadModule(undefined)
       expect(clients).to.have.lengthOf(1)

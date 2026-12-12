@@ -24,6 +24,7 @@ import ChatApiHandler from '../Chat/ChatApiHandler.mjs'
 import { promiseMapWithLimit } from '@overleaf/promise-utils'
 import { DeletedProjectReasons } from './DeletedProjectReasons.mjs'
 import { lifecycleFor } from './ProjectLifecycleContext.mjs'
+import { SHARED_PROJECT_FIELDS } from './ProjectGroupHandler.mjs'
 
 const PROJECT_EXPIRATION_BATCH_SIZE = 10000
 
@@ -300,9 +301,23 @@ async function deleteProject(projectId, options = {}) {
       deleterData[key] === undefined ? delete deleterData[key] : ''
     )
 
+    let snapshot = project
+    if (lifecycle?.standalone) {
+      snapshot = project.toObject()
+      delete snapshot.githubSyncRootProjectId
+      for (const field of SHARED_PROJECT_FIELDS.filter(field => field !== 'tokens')) {
+        delete snapshot[field]
+        if (Object.hasOwn(access, field)) snapshot[field] = access[field]
+      }
+      if (lifecycle.replacementTokens) snapshot.tokens = lifecycle.replacementTokens
+    }
     await DeletedProject.updateOne(
       { 'deleterData.deletedProjectId': projectId },
-      { project, deleterData, ...(lifecycle?.recovery ? { githubSyncGroup: lifecycle.recovery } : {}) },
+      {
+        project: snapshot, deleterData,
+        ...(lifecycle?.recovery ? { githubSyncGroup: lifecycle.recovery } : {}),
+        ...(lifecycle?.standalone ? { githubSyncGroup: null } : {}),
+      },
       { upsert: true }
     )
 

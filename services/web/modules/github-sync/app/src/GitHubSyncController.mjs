@@ -9,6 +9,7 @@ import TokenManager from './TokenManager.mjs'
 import api from './GitHubApiClient.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
+import * as GlobalSync from './GlobalSync.mjs'
 import { doGitMerge, switchProjectBranch, acceptRewrittenHistory } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
@@ -241,6 +242,37 @@ async function acceptHistory(req, res) {
   }
 }
 
+async function globalSyncPlan(req, res) {
+  try {
+    res.json(await GlobalSync.plan(SessionManager.getLoggedInUserId(req.session), req.params.project_id))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
+async function globalSyncBranch(req, res) {
+  try {
+    res.json(await GlobalSync.syncBranch(SessionManager.getLoggedInUserId(req.session), req.params.project_id, req.body?.branchName, req.body?.message))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
+async function deleteRemovedBranch(req, res) {
+  if (req.body?.confirmed !== true || typeof req.body?.targetProjectId !== 'string' || !/^[a-f0-9]{24}$/i.test(req.body.targetProjectId) || typeof req.body?.branchName !== 'string') {
+    return res.status(400).json({ message: 'Confirm a specific branch before deleting its Overleaf representation.' })
+  }
+  try {
+    res.json(await GlobalSync.deleteBranch(
+      SessionManager.getLoggedInUserId(req.session), req.params.project_id,
+      req.body.targetProjectId, req.body.branchName,
+      { deleterUser: SessionManager.getSessionUser(req.session), ipAddress: req.ip, deletedReason: 'user' }
+    ))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
 async function changeBranch(req, res) {
   const { project_id: projectId } = req.params
   const userId = SessionManager.getLoggedInUserId(req.session)
@@ -328,6 +360,9 @@ async function unlinkRepo(req, res) {
   res.sendStatus(200)
 }
 export default {
+  globalSyncPlan: expressify(globalSyncPlan),
+  globalSyncBranch: expressify(globalSyncBranch),
+  deleteRemovedBranch: expressify(deleteRemovedBranch),
   getGitGraph: expressify(getGitGraph),
   getConnectionStatus: expressify(getConnectionStatus),
   getProjectState: expressify(getProjectState),

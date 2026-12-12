@@ -10,6 +10,9 @@ describe('GitHub navigation route authorization', () => {
     ctx.merge = vi.fn()
     ctx.accept = vi.fn()
     ctx.graph = vi.fn()
+    ctx.plan = vi.fn()
+    ctx.globalBranch = vi.fn()
+    ctx.removeBranch = vi.fn()
     vi.doMock(
       '../../../../app/src/Features/Authentication/AuthenticationController.mjs',
       () => ({ default: { requireLogin: () => ctx.login } })
@@ -31,6 +34,9 @@ describe('GitHub navigation route authorization', () => {
         gitMerge: ctx.merge,
         acceptHistory: ctx.accept,
         getGitGraph: ctx.graph,
+        globalSyncPlan: ctx.plan,
+        globalSyncBranch: ctx.globalBranch,
+        deleteRemovedBranch: ctx.removeBranch,
       },
     }))
     ctx.router = { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
@@ -43,6 +49,12 @@ describe('GitHub navigation route authorization', () => {
     expect(ctx.router.post).toHaveBeenCalledWith(
       '/project/:project_id/github-sync/accept-history', ctx.login, ctx.write, ctx.accept
     )
+  })
+
+  it('requires login and the Sync ACL for every Global Sync request, without blocking receive-only protected branches', ctx => {
+    for (const [suffix, handler] of [['plan', ctx.plan], ['branch', ctx.globalBranch], ['delete-branch', ctx.removeBranch]]) {
+      expect(ctx.router.post).toHaveBeenCalledWith(`/project/:project_id/github-sync/global/${suffix}`, ctx.login, ctx.write, handler)
+    }
   })
 
   it('requires login and project read authorization before discovery and navigation', ctx => {

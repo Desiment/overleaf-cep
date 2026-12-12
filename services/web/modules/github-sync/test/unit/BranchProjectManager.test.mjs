@@ -21,10 +21,11 @@ describe('Independent GitHub branch projects', () => {
     }
     ctx.getUserToken = vi.fn().mockResolvedValue('test-token')
     ctx.canRead = vi.fn().mockResolvedValue(true)
+    ctx.canWrite = vi.fn().mockResolvedValue(true)
     vi.doMock(
       '../../../../app/src/Features/Authorization/AuthorizationManager.mjs',
       () => ({
-        default: { promises: { canUserReadProject: ctx.canRead } },
+        default: { promises: { canUserReadProject: ctx.canRead, canUserWriteProjectContent: ctx.canWrite } },
       })
     )
     ctx.getProject = vi.fn().mockResolvedValue({
@@ -358,6 +359,7 @@ describe('Independent GitHub branch projects', () => {
     )
     expect(result).toEqual({
       linked: true,
+      canSync: true,
       currentBranch: 'main',
       branches: ['main'],
       remoteUnavailable: true,
@@ -374,6 +376,7 @@ describe('Independent GitHub branch projects', () => {
     )
     expect(result).toEqual({
       linked: true,
+      canSync: true,
       currentBranch: 'main',
       branches: ['B', 'main'],
       remoteUnavailable: false,
@@ -390,6 +393,13 @@ describe('Independent GitHub branch projects', () => {
     )
     expect(ctx.getUserToken).not.toHaveBeenCalled()
     expect(ctx.api.getRepositoryById).not.toHaveBeenCalled()
+  })
+
+  it('keeps read-only navigation available without offering Global Sync', async ctx => {
+    ctx.canWrite.mockResolvedValue(false)
+    ctx.api.listRepoBranches = vi.fn().mockResolvedValue(['main'])
+    expect(await ctx.manager.getBranchesForUser('reader', ctx.rootProjectId)).toMatchObject({ linked: true, canSync: false })
+    expect(ctx.importProjectAtCommit).not.toHaveBeenCalled()
   })
 
   it('rechecks access after waiting for the import lock, even when reopening', async ctx => {
