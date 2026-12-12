@@ -156,6 +156,13 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
     expect(ctx.api.uploadBlob).not.toHaveBeenCalled()
   })
 
+  it('does not publish retained dependency roots as ordinary files after unlink, even when empty', async ctx => {
+    ctx.getProject.mockResolvedValue({ owner_ref: 'user', rootFolder: [], readOnlyDependencyPaths: ['vendor/empty'] })
+    await assert.rejects(ctx.handler.exportProject('user', 'standalone', { name: 'paper' }), { status: 409 })
+    expect(ctx.getUserToken).not.toHaveBeenCalled()
+    expect(ctx.api.createRepo).not.toHaveBeenCalled()
+  })
+
   it('passes dependency roots from import into branch-local sync state', async ctx => {
     ctx.importProjectAtCommit.mockResolvedValue({ projectId: 'project', lastSyncVersion: 7, submodulePaths: ['vendor/lib'] })
     await ctx.handler.importRepo('user', 'Paper', 'owner/paper', 'main')

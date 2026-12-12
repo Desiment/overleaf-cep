@@ -360,6 +360,7 @@ describe('Independent GitHub branch projects', () => {
     expect(result).toEqual({
       linked: true,
       canSync: true,
+      canUnlink: true,
       currentBranch: 'main',
       branches: ['main'],
       remoteUnavailable: true,
@@ -377,6 +378,7 @@ describe('Independent GitHub branch projects', () => {
     expect(result).toEqual({
       linked: true,
       canSync: true,
+      canUnlink: true,
       currentBranch: 'main',
       branches: ['B', 'main'],
       remoteUnavailable: false,

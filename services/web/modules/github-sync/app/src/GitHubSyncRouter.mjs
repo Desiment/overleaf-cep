@@ -164,10 +164,16 @@ export default {
     )
 
     // unlink Git repo from Git server
+    webRouter.get(
+      '/project/:project_id/github-sync/unlink-plan',
+      AuthenticationController.requireLogin(),
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      GitHubSyncController.getUnlinkPlan
+    )
     webRouter.delete(
       '/project/:project_id/github-sync',
       AuthenticationController.requireLogin(),
-      AuthorizationMiddleware.ensureUserCanWriteProjectContent,
+      AuthorizationMiddleware.ensureUserCanSyncProject,
       GitHubSyncController.unlinkRepo
     )
   },

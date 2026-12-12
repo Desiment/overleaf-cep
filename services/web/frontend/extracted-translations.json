@@ -1,4 +1,12 @@
 {
+  "github_unlink_selection_description": "",
+  "github_unlink_keep_branch": "",
+  "github_unlink_choose_branch": "",
+  "github_unlink_discarded_branches": "",
+  "github_unlink_no_discarded_branches": "",
+  "github_unlink_review_selection": "",
+  "github_unlink_confirm_selection": "",
+  "github_unlink_selection_confirmation": "",
   "github_global_sync": "",
   "github_global_start": "",
   "github_global_description": "",

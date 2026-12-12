@@ -37,6 +37,7 @@ describe('GitHub whole-group lifecycle', () => {
         }),
       },
       githubSyncProjectStates: {
+        findOne: vi.fn(async query => ctx.states.find(state => String(state.projectId) === String(query.projectId))),
         find: vi.fn(() => ({ toArray: async () => ctx.states })),
         deleteMany: vi.fn(async query => {
           ctx.states = query.projectId ? ctx.states.filter(state => String(state.projectId) !== String(query.projectId)) : []
@@ -317,5 +318,75 @@ describe('GitHub whole-group lifecycle', () => {
     expect(ctx.db.githubSyncProjectStates.deleteMany).not.toHaveBeenCalled()
     expect(ctx.updater.resumeProjectWrites).toHaveBeenCalledTimes(2)
     expect(ctx.context.lifecycleFor(ctx.rootId)).toBeUndefined()
+  })
+
+  it('unlinks keeping the root and deletes only discarded branches as standalone snapshots', async ctx => {
+    const rootHistory = ctx.root.overleaf
+    expect(await ctx.lifecycle.unlinkGroup(ctx.childId, ctx.groupId, ctx.ownerId, ctx.rootId, ctx.manifest.projectIds, {})).toEqual({ projectId: ctx.rootId })
+    expect(ctx.events).toEqual([['delete', ctx.childId]])
+    expect(ctx.projects.size).toBe(1)
+    expect(ctx.projects.get(ctx.rootId).overleaf).toBe(rootHistory)
+    expect(ctx.contexts[0]).toMatchObject({ standalone: true, access: ctx.root })
+    expect(ctx.deleted.get(ctx.childId).githubSyncGroup).toBeUndefined()
+    expect(ctx.states).toEqual([])
+    expect(ctx.group).toBeNull()
+    expect(ctx.db.projectInvites.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('unlinks keeping a child with its content, dependencies, shared participants and original group links', async ctx => {
+    const thirdId = String(new ObjectId())
+    ctx.projects.set(thirdId, { _id: new ObjectId(thirdId), githubSyncRootProjectId: new ObjectId(ctx.rootId) })
+    ctx.states.push({ projectId: new ObjectId(thirdId), groupId: ctx.group._id })
+    const history = ctx.child.overleaf
+    const members = [...ctx.manifest.projectIds, thirdId]
+    expect(await ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, ctx.childId, members, {})).toEqual({ projectId: ctx.childId })
+    expect(ctx.events).toEqual([['delete', thirdId], ['delete', ctx.rootId]])
+    expect(ctx.projects.size).toBe(1)
+    expect(ctx.child.overleaf).toBe(history)
+    expect(ctx.child.readOnlyDependencyPaths).toEqual(['vendor/lib'])
+    expect(ctx.child.githubSyncRootProjectId).toBeUndefined()
+    expect(ctx.child.owner_ref).toEqual(ctx.root.owner_ref)
+    expect(ctx.child.collaberator_refs).toEqual(ctx.root.collaberator_refs)
+    expect(ctx.child.tokens).toEqual(ctx.root.tokens)
+    expect(ctx.contexts[1].replacementTokens.readOnly).toBe('new-read')
+    expect(ctx.contexts[0].deletedAt).toBe(ctx.contexts[1].deletedAt)
+    expect(ctx.db.projectInvites.updateMany).toHaveBeenCalledOnce()
+    expect(ctx.group).toBeNull()
+    expect(ctx.states).toEqual([])
+  })
+
+  it('unlinks a single branch with dependencies without deleting its project or files', async ctx => {
+    ctx.states = [ctx.states[0]]
+    ctx.states[0].submodulePaths = ['vendor/empty']
+    ctx.projects.delete(ctx.childId)
+    await ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, ctx.rootId, [ctx.rootId], {})
+    expect(ctx.root.readOnlyDependencyPaths).toEqual(['vendor/empty'])
+    expect(ctx.deleter.deleteProject).not.toHaveBeenCalled()
+    expect(ctx.group).toBeNull()
+    expect(ctx.states).toEqual([])
+  })
+
+  it('rejects stale confirmation, foreign selection and duplicate membership before mutation', async ctx => {
+    for (const [keep, members] of [
+      [ctx.rootId, [ctx.rootId]], [String(new ObjectId()), ctx.manifest.projectIds],
+      [ctx.rootId, [ctx.rootId, ctx.rootId]],
+    ]) await assert.rejects(ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, keep, members, {}), { status: 409 })
+    expect(ctx.deleter.deleteProject).not.toHaveBeenCalled()
+    expect(ctx.updater.pauseProjectWrites).not.toHaveBeenCalled()
+  })
+
+  it('rechecks ownership and all active branch identities before unlink', async ctx => {
+    await assert.rejects(ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, 'other-owner', ctx.rootId, ctx.manifest.projectIds, {}), { status: 403 })
+    ctx.projects.delete(ctx.childId)
+    await assert.rejects(ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, ctx.rootId, ctx.manifest.projectIds, {}), { status: 409 })
+    expect(ctx.deleter.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('releases pauses without dropping the connection when native unlink deletion fails', async ctx => {
+    ctx.deleter.deleteProject.mockRejectedValue(new Error('delete failed'))
+    await assert.rejects(ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, ctx.rootId, ctx.manifest.projectIds, {}), /delete failed/)
+    expect(ctx.db.githubSyncProjectStates.deleteMany).not.toHaveBeenCalled()
+    expect(ctx.db.githubSyncProjectGroups.deleteOne).not.toHaveBeenCalled()
+    expect(ctx.updater.resumeProjectWrites).toHaveBeenCalledTimes(2)
   })
 })

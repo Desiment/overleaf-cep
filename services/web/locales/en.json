@@ -1,4 +1,12 @@
 {
+  "github_unlink_selection_description": "Choose exactly one branch already stored in Overleaf to keep as a standalone project. No GitHub access or Sync is needed. The GitHub repository and branches are unchanged. Other Overleaf branch representations will be deleted after confirmation.",
+  "github_unlink_keep_branch": "Branch to keep",
+  "github_unlink_choose_branch": "Choose a branch…",
+  "github_unlink_discarded_branches": "Overleaf branches to delete:",
+  "github_unlink_no_discarded_branches": "No other branches will be deleted.",
+  "github_unlink_review_selection": "Review unlink selection",
+  "github_unlink_confirm_selection": "Confirm unlink and branch selection",
+  "github_unlink_selection_confirmation": "Keep “__branch__” as a standalone project and delete the other listed Overleaf branches, including unpublished edits? Within the retention period, discarded branches can be restored as independent projects with their files, history, discussions and participants, but without the former GitHub/group connection. The kept branch retains its files, history, discussions, participants and downloaded read-only dependencies. Your GitHub account stays connected.",
   "github_global_sync": "Global Sync",
   "github_global_start": "Sync all branches",
   "github_global_description": "Synchronize all existing GitHub branches, including unopened and temporary branches. Each branch stays independent. Rewritten history requires separate confirmation in that branch's Sync dialog. Deleted GitHub branches are kept in Overleaf unless the owner explicitly confirms their removal. Keep this dialog open until processing finishes.",

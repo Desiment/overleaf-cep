@@ -5,6 +5,8 @@ increment after whole-group deletion/restoration, not a deployment. Multi-branch
 unlink, Git Bridge restrictions, tree hiding, custom builds and the agent remain
 separate work.
 
+Owner-selected unlink was added by the subsequent [unlink increment](UNLINK.md).
+
 ## Explicit action and branch results
 
 The branch selector offers Global Sync to users with the normal Overleaf Sync

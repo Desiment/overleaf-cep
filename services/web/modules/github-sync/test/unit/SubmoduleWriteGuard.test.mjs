@@ -7,6 +7,8 @@ describe('Read-only submodules through the editor entry points', () => {
   beforeEach(async ctx => {
     vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
     ctx.getState = vi.fn().mockResolvedValue({ submodulePaths: ['vendor/lib'] })
+    ctx.getProject = vi.fn().mockResolvedValue({ readOnlyDependencyPaths: ['vendor/lib', 'vendor/empty'] })
+    vi.doMock('../../../../app/src/Features/Project/ProjectGetter.mjs', () => ({ default: { promises: { getProject: ctx.getProject } } }))
     ctx.assertBranchWritable = vi.fn().mockResolvedValue()
     vi.doMock('../../app/src/BranchWritePolicy.mjs', () => ({ assertBranchWritable: ctx.assertBranchWritable }))
     ctx.entities = {
@@ -84,6 +86,23 @@ describe('Read-only submodules through the editor entry points', () => {
     vi.stubEnv('GITHUB_SYNC_ENABLED', 'false')
     await ctx.editor.promises.deleteEntityWithPath('project', '/main.tex', 'editor', 'user')
     expect(ctx.getState).not.toHaveBeenCalled()
+    expect(ctx.update.deleteEntityWithPath).toHaveBeenCalledOnce()
+  })
+
+  it('retains dependency guards after unlink or standalone restoration without consulting GitHub', async ctx => {
+    ctx.getState.mockResolvedValue(null)
+    for (const [method, args] of [
+      ['upsertDocWithPath', ['/vendor/lib/new.tex']], ['deleteEntity', ['vendor', 'folder']],
+      ['moveEntity', ['ordinary', 'dependency', 'doc']], ['mkdirp', ['/vendor/empty/new']],
+    ]) await assert.rejects(ctx.guard.assertEditorWrite(method, ['project', ...args]), { status: 409 })
+    expect(ctx.assertBranchWritable).not.toHaveBeenCalled()
+    await ctx.guard.assertEditorWrite('upsertDocWithPath', ['project', '/main.tex'])
+  })
+
+  it('does not impose a retained dependency policy on ordinary standalone projects', async ctx => {
+    ctx.getState.mockResolvedValue(null)
+    ctx.getProject.mockResolvedValue({})
+    await ctx.editor.promises.deleteEntityWithPath('project', '/main.tex', 'editor', 'user')
     expect(ctx.update.deleteEntityWithPath).toHaveBeenCalledOnce()
   })
 

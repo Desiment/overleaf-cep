@@ -11,7 +11,12 @@ export async function assertEditorWrite(method, args) {
     const { assertBranchWritable } = await import('./BranchWritePolicy.mjs')
     await assertBranchWritable(projectId)
   }
-  const roots = state?.submodulePaths || []
+  let roots = state?.submodulePaths || []
+  if (!state) {
+    const { default: ProjectGetter } = await import('../../../../app/src/Features/Project/ProjectGetter.mjs')
+    const project = await ProjectGetter.promises.getProject(projectId, { readOnlyDependencyPaths: 1 })
+    roots = project?.readOnlyDependencyPaths || []
+  }
   if (!roots.length) return
   const { default: ProjectLocator } = await import('../../../../app/src/Features/Project/ProjectLocator.mjs')
   const locate = async (id, type) => ProjectLocator.promises.findElement({ project_id: projectId, element_id: id, type })

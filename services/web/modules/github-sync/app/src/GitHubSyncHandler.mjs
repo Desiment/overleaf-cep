@@ -74,24 +74,8 @@ async function getProjectState(userId, projectId) {
   const status = await inspectBranch(token, state)
   Object.assign(pss, status)
   pss.canPush = repository.permissions?.push === true && !status.protected && !status.deleted
-  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches && !state.submodulePaths?.length
+  pss.canUnlink = pss.isOwner
   return pss
-}
-
-async function unlinkRepo(userId, projectId) {
-  const { owner_ref } = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
-  if (owner_ref.toString() !== userId) {
-    let ownerEmail
-    try {
-      ownerEmail = await UserGetter.promises.getUserEmail(owner_ref)
-    } catch (err) {
-      logger.error({ err, userId }, "failed get user email")
-      ownerEmail = 'nobody@nowhere'
-    }
-    return ownerEmail
-  }
-  await SyncStateManager.removeProjectState(projectId)
-  return null
 }
 
 
@@ -158,9 +142,12 @@ async function importRepo(userId, projectName, repoFullName, defaultBranchName) 
 }
 
 async function exportProject(userId, projectId, repoOptions) {
-  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1 })
+  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1, readOnlyDependencyPaths: 1 })
   if (!project || String(project.owner_ref) !== String(userId)) {
     throw Object.assign(new Error('Only the project owner can link a repository'), { status: 403 })
+  }
+  if (project.readOnlyDependencyPaths?.length) {
+    throw Object.assign(new Error('Retained dependencies cannot be exported as ordinary files.'), { status: 409 })
   }
   const folders = [...(project.rootFolder || [])]
   while (folders.length) {
@@ -217,7 +204,6 @@ async function exportProject(userId, projectId, repoOptions) {
 export default {
   exportProject,
   getProjectState,
-  unlinkRepo,
   importRepo,
   getGitConnState,
   listUserRepos,

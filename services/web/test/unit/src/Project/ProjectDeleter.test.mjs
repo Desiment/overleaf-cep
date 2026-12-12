@@ -428,13 +428,14 @@ describe('ProjectDeleter', function () {
       ctx.project.toObject = () => ({ ...branch })
       const access = { ...branch, owner_ref: new ObjectId(), collaberator_refs: [new ObjectId()], tokens: { readOnly: 'shared-link' } }
       delete access.readOnly_refs
-      ctx.db.githubSyncProjectStates.findOne.resolves({ groupId: new ObjectId() })
+      ctx.db.githubSyncProjectStates.findOne.resolves({ groupId: new ObjectId(), submodulePaths: ['vendor/lib'] })
       ctx.ProjectMock.expects('deleteOne').chain('exec').resolves()
       ctx.DeletedProjectMock.expects('updateOne').withArgs(
         { 'deleterData.deletedProjectId': ctx.project._id },
         sinon.match(record => {
           expect(record.githubSyncGroup).toBeNull()
           expect(record.project.githubSyncRootProjectId).toBeUndefined()
+          expect(record.project.readOnlyDependencyPaths).toEqual(['vendor/lib'])
           expect(record.project.owner_ref).toEqual(access.owner_ref)
           expect(record.project.collaberator_refs).toEqual(access.collaberator_refs)
           expect(record.project.readOnly_refs).toBeUndefined()
@@ -1007,6 +1008,14 @@ describe('ProjectDeleter', function () {
     const record = new DeletedProject({ project: ctx.project, githubSyncGroup: manifest }).toObject()
     expect(record.githubSyncGroup).toEqual(manifest)
     expect(record.project._id).toEqual(ctx.project._id)
+  })
+
+  it('retains standalone dependency boundaries through tombstone and restored-project serialization', ctx => {
+    const record = new DeletedProject({ project: { ...ctx.project, readOnlyDependencyPaths: ['vendor/lib'] } }).toObject()
+    const restored = new Project(record.project).toObject()
+    expect(restored.readOnlyDependencyPaths).toEqual(['vendor/lib'])
+    expect(restored.githubSyncRootProjectId).toBeUndefined()
+    expect(restored.overleaf.history.id).toBe(ctx.project.overleaf.history.id)
   })
 })
 

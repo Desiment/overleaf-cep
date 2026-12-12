@@ -272,9 +272,6 @@ const GitSyncMergeOverviewModal = ({
             </OLButton>
           </>
         )}
-        {projectSyncState.hasMultipleBranches && projectSyncState.isOwner && (
-          <p className="small">{t('github_unlink_multiple_branches')}</p>
-        )}
       </OLModalBody>
 
       <OLModalFooter>
@@ -284,7 +281,6 @@ const GitSyncMergeOverviewModal = ({
               <OLButton
                 variant="danger-ghost"
                 onClick={() => setModalStatus('confirm-unlink')}
-                disabled={!isSuccess || !data}
               >
                 {t('unlink')}
               </OLButton>

@@ -48,6 +48,9 @@ export const ProjectSchema = new Schema(
     ],
     rootDoc_id: { type: ObjectId },
     rootFolder: [FolderSchema],
+    // Retained dependency boundaries after GitHub unlink; no repository/group
+    // identity or credentials. Sources remain read-only, including empty roots.
+    readOnlyDependencyPaths: { type: [String], default: undefined },
     mainBibliographyDoc_id: { type: ObjectId },
     version: { type: Number }, // incremented for every change in the project structure (folders and filenames)
     publicAccesLevel: { type: String, default: 'private' },

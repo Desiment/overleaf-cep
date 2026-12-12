@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 describe('GitHub branch navigation controller', () => {
   beforeEach(async ctx => {
+    ctx.unlink = { plan: vi.fn().mockResolvedValue({ branches: [] }), unlink: vi.fn().mockResolvedValue({ projectId: 'keeper' }) }
+    vi.doMock('../../app/src/UnlinkManager.mjs', () => ctx.unlink)
     ctx.global = { plan: vi.fn().mockResolvedValue({ branches: [] }), syncBranch: vi.fn().mockResolvedValue({ status: 'synced' }), deleteBranch: vi.fn().mockResolvedValue({ rootProjectId: 'root' }) }
     vi.doMock('../../app/src/GlobalSync.mjs', () => ctx.global)
     ctx.manager = {
@@ -115,6 +117,22 @@ describe('GitHub branch navigation controller', () => {
     ctx.global.plan.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }))
     await ctx.controller.globalSyncPlan(ctx.req, ctx.res, vi.fn())
     expect(ctx.res.status).toHaveBeenLastCalledWith(403)
+  })
+
+  it('passes unlink confirmation to the local lifecycle with the session actor', async ctx => {
+    ctx.req.body = { confirmed: true, keepProjectId: 'keeper', expectedProjectIds: ['keeper'] }
+    await ctx.controller.unlinkRepo(ctx.req, ctx.res, vi.fn())
+    expect(ctx.unlink.unlink).toHaveBeenCalledExactlyOnceWith('member', 'branch-a', ctx.req.body, {
+      deleterUser: { _id: 'member' }, ipAddress: undefined, deletedReason: 'user',
+    })
+    expect(ctx.res.json).toHaveBeenCalledWith({ projectId: 'keeper' })
+  })
+
+  it('loads the owner-only local unlink plan without running Sync', async ctx => {
+    await ctx.controller.getUnlinkPlan(ctx.req, ctx.res, vi.fn())
+    expect(ctx.unlink.plan).toHaveBeenCalledExactlyOnceWith('member', 'branch-a')
+    expect(ctx.merge).not.toHaveBeenCalled()
+    expect(ctx.unlink.unlink).not.toHaveBeenCalled()
   })
 
   it('does not pass history acceptance through ordinary Sync', async ctx => {

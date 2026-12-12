@@ -10,6 +10,7 @@ import api from './GitHubApiClient.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
 import * as GlobalSync from './GlobalSync.mjs'
+import * as UnlinkManager from './UnlinkManager.mjs'
 import { doGitMerge, switchProjectBranch, acceptRewrittenHistory } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
@@ -343,13 +344,22 @@ async function getArchivedDocument(req, res) {
   }
 }
 
-// Unlink user's Git server account
+async function getUnlinkPlan(req, res) {
+  try {
+    res.json(await UnlinkManager.plan(SessionManager.getLoggedInUserId(req.session), req.params.project_id))
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message })
+  }
+}
+
+// Unlink the project locally; account credentials are deliberately untouched.
 async function unlinkRepo(req, res) {
   const { project_id: projectId } = req.params
   const userId = SessionManager.getLoggedInUserId(req.session)
   try {
-    const ownerEmail = await GitHubSyncHandler.unlinkRepo(userId, projectId)
-    if (ownerEmail) return res.status(403).json({ ownerEmail })
+    return res.json(await UnlinkManager.unlink(userId, projectId, req.body, {
+      deleterUser: SessionManager.getSessionUser(req.session), ipAddress: req.ip, deletedReason: 'user',
+    }))
   } catch (err) {
     const info = OError.getFullInfo(err)
     const errStatus  = info?.status || 500
@@ -357,9 +367,9 @@ async function unlinkRepo(req, res) {
     logger.error({ info, projectId }, 'Error unlinking repo from project')
     return res.status(err.status || errStatus).json({ message: err.message })
   }
-  res.sendStatus(200)
 }
 export default {
+  getUnlinkPlan: expressify(getUnlinkPlan),
   globalSyncPlan: expressify(globalSyncPlan),
   globalSyncBranch: expressify(globalSyncBranch),
   deleteRemovedBranch: expressify(deleteRemovedBranch),

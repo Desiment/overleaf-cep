@@ -150,15 +150,17 @@ async function listBranches(projectId) {
 async function getBranchesForUser(userId, projectId) {
   await assertCanRead(userId, projectId)
   const state = await SyncStateManager.getProjectState(projectId)
-  if (!state?.groupId) return { linked: false }
+  if (!state) return { linked: false }
+  if (!state.groupId) {
+    const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
+    return { linked: false, canUnlink: String(project.owner_ref) === String(userId) }
+  }
   const group = await getGroupForProject(projectId)
   const local = await listBranches(projectId)
   const names = new Set(local.map(branch => branch.defaultBranchName))
   let remoteUnavailable = false
+  const root = await ProjectGetter.promises.getProject(group.rootProjectId, { owner_ref: 1 })
   try {
-    const root = await ProjectGetter.promises.getProject(group.rootProjectId, {
-      owner_ref: 1,
-    })
     const token = await getImportToken(group, root)
     const repository = await api.getRepositoryById(token, group.repositoryId)
     if (String(repository.id) !== group.repositoryId)
@@ -176,6 +178,7 @@ async function getBranchesForUser(userId, projectId) {
   await assertCanRead(userId, group.rootProjectId)
   return {
     linked: true,
+    canUnlink: String(root.owner_ref) === String(userId),
     canSync: await AuthorizationManager.promises.canUserWriteProjectContent(userId, group.rootProjectId),
     currentBranch: state.defaultBranchName,
     branches: [...names].sort(),

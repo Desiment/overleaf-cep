@@ -200,15 +200,13 @@ function GitSyncModal({
       {modalStatus === 'confirm-unlink' && projectSyncState && (
         <GitSyncConfirmUnlinkModal
           projectId={projectId}
-          projectSyncState={projectSyncState}
-          setModalStatus={setModalStatus}
+          setBusy={setBusy}
           handleHide={handleHide}
         />
       )}
 
       {modalStatus === 'unlink-unavailable' && projectSyncState && (
         <GitSyncUnlinkUnavailableModal
-          projectId={projectId}
           setModalStatus={setModalStatus}
           handleHide={handleHide}
           canUnlink={projectSyncState.canUnlink === true}

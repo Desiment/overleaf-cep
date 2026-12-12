@@ -202,7 +202,7 @@ async function deleteProject(projectId, options = {}) {
       {
         projectId: new ObjectId(projectId.toString()),
       },
-      { projection: { groupId: 1 } }
+      { projection: { groupId: 1, submodulePaths: 1 } }
     )
     const lifecycle = lifecycleFor(projectId)
     if (syncState?.groupId && !lifecycle) {
@@ -305,6 +305,7 @@ async function deleteProject(projectId, options = {}) {
     if (lifecycle?.standalone) {
       snapshot = project.toObject()
       delete snapshot.githubSyncRootProjectId
+      snapshot.readOnlyDependencyPaths = syncState?.submodulePaths || snapshot.readOnlyDependencyPaths || []
       for (const field of SHARED_PROJECT_FIELDS.filter(field => field !== 'tokens')) {
         delete snapshot[field]
         if (Object.hasOwn(access, field)) snapshot[field] = access[field]

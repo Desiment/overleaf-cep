@@ -13,6 +13,9 @@ describe('GitHub navigation route authorization', () => {
     ctx.plan = vi.fn()
     ctx.globalBranch = vi.fn()
     ctx.removeBranch = vi.fn()
+    ctx.unlinkPlan = vi.fn()
+    ctx.unlink = vi.fn()
+    ctx.syncAcl = vi.fn()
     vi.doMock(
       '../../../../app/src/Features/Authentication/AuthenticationController.mjs',
       () => ({ default: { requireLogin: () => ctx.login } })
@@ -23,7 +26,7 @@ describe('GitHub navigation route authorization', () => {
         default: {
           ensureUserCanReadProject: ctx.read,
           ensureUserCanWriteProjectContent: ctx.write,
-          ensureUserCanSyncProject: ctx.write,
+          ensureUserCanSyncProject: ctx.syncAcl,
         },
       })
     )
@@ -37,6 +40,8 @@ describe('GitHub navigation route authorization', () => {
         globalSyncPlan: ctx.plan,
         globalSyncBranch: ctx.globalBranch,
         deleteRemovedBranch: ctx.removeBranch,
+        getUnlinkPlan: ctx.unlinkPlan,
+        unlinkRepo: ctx.unlink,
       },
     }))
     ctx.router = { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
@@ -47,13 +52,13 @@ describe('GitHub navigation route authorization', () => {
 
   it('requires login and the Sync ACL for explicit history acceptance', ctx => {
     expect(ctx.router.post).toHaveBeenCalledWith(
-      '/project/:project_id/github-sync/accept-history', ctx.login, ctx.write, ctx.accept
+      '/project/:project_id/github-sync/accept-history', ctx.login, ctx.syncAcl, ctx.accept
     )
   })
 
   it('requires login and the Sync ACL for every Global Sync request, without blocking receive-only protected branches', ctx => {
     for (const [suffix, handler] of [['plan', ctx.plan], ['branch', ctx.globalBranch], ['delete-branch', ctx.removeBranch]]) {
-      expect(ctx.router.post).toHaveBeenCalledWith(`/project/:project_id/github-sync/global/${suffix}`, ctx.login, ctx.write, handler)
+      expect(ctx.router.post).toHaveBeenCalledWith(`/project/:project_id/github-sync/global/${suffix}`, ctx.login, ctx.syncAcl, handler)
     }
   })
 
@@ -76,9 +81,14 @@ describe('GitHub navigation route authorization', () => {
     expect(ctx.router.post).toHaveBeenCalledWith(
       '/project/:project_id/github-sync/merge',
       ctx.login,
-      ctx.write,
+      ctx.syncAcl,
       ctx.merge
     )
+  })
+
+  it('does not require GitHub branch write access for local unlink, with ownership checked in the service', ctx => {
+    expect(ctx.router.get).toHaveBeenCalledWith('/project/:project_id/github-sync/unlink-plan', ctx.login, ctx.read, ctx.unlinkPlan)
+    expect(ctx.router.delete).toHaveBeenCalledWith('/project/:project_id/github-sync', ctx.login, ctx.syncAcl, ctx.unlink)
   })
 
   it('protects graph and commit details with login and project read authorization', ctx => {

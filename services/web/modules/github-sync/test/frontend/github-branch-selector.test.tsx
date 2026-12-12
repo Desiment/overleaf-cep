@@ -91,6 +91,19 @@ describe('GitHubBranchSelector', function () {
     screen.getByText(/GitHub branch discovery is unavailable/)
   })
 
+  it('offers owner unlink even when GitHub is unavailable', async function () {
+    sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canUnlink: true, branches: ['main'], currentBranch: 'main', remoteUnavailable: true })
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    await screen.findByRole('button', { name: /unlink github repository/i })
+  })
+
+  it('offers local unlink for an owner of a legacy single-branch connection', async function () {
+    sinon.stub(fetchJSON, 'getJSON').resolves({ linked: false, canUnlink: true })
+    render(<GitHubBranchSelector projectId="legacy" refreshKey={false} />)
+    await screen.findByRole('button', { name: /unlink github repository/i })
+    expect(screen.queryByRole('combobox')).not.to.exist
+  })
+
   it('shows a navigation error and allows retry without leaving the editor', async function () {
     sinon
       .stub(fetchJSON, 'getJSON')

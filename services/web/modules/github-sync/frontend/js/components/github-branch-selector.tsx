@@ -10,6 +10,7 @@ import { navigateToBranch } from '../branch-navigation'
 import GitHubDocumentArchive from './github-document-archive'
 import GitHubGitGraph from './github-git-graph'
 import GitHubGlobalSync from './github-global-sync'
+import GitHubUnlink from './github-unlink'
 
 type Branches = {
   linked: boolean
@@ -17,6 +18,7 @@ type Branches = {
   branches?: string[]
   remoteUnavailable?: boolean
   canSync?: boolean
+  canUnlink?: boolean
 }
 
 export default function GitHubBranchSelector({
@@ -75,7 +77,7 @@ export default function GitHubBranchSelector({
     }
   }
 
-  if (data && !data.linked) return null
+  if (data && !data.linked) return data.canUnlink ? <GitHubUnlink projectId={projectId} /> : null
   return (
     <div className="p-3">
       {data?.linked && (
@@ -118,6 +120,7 @@ export default function GitHubBranchSelector({
           )}
           <div className="mt-2 d-flex flex-wrap gap-2">
             {data.canSync && <GitHubGlobalSync projectId={projectId} onRefresh={() => setReload(value => value + 1)} />}
+            {data.canUnlink && <GitHubUnlink projectId={projectId} />}
             <GitHubGitGraph projectId={projectId} />
             <GitHubDocumentArchive projectId={projectId} />
           </div>
