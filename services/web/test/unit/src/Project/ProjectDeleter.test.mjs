@@ -15,6 +15,13 @@ vi.mock('../../../../app/src/Features/Errors/Errors.js', () =>
 
 describe('ProjectDeleter', function () {
   beforeEach(async function (ctx) {
+    ctx.groupLifecycle = {
+      deleteGroup: vi.fn().mockResolvedValue({ deletedAt: new Date() }),
+      restoreGroup: vi.fn().mockResolvedValue({ restored: 'group' }),
+      expireGroup: vi.fn().mockResolvedValue(),
+    }
+    vi.doMock('../../../../modules/github-sync/app/src/GroupLifecycle.mjs', () => ctx.groupLifecycle)
+    ctx.lifecycleContext = await import('../../../../app/src/Features/Project/ProjectLifecycleContext.mjs')
     tk.freeze(Date.now())
     ctx.ip = '192.170.18.1'
     ctx.project = dummyProject()
@@ -278,7 +285,7 @@ describe('ProjectDeleter', function () {
     beforeEach(function (ctx) {
       ctx.projects = [dummyProject(), dummyProject()]
       ctx.ProjectMock.expects('find')
-        .withArgs({ owner_ref: ctx.user._id })
+        .withArgs({ owner_ref: ctx.user._id, githubSyncRootProjectId: { $exists: false } })
         .chain('exec')
         .resolves(ctx.projects)
       for (const project of ctx.projects) {
@@ -347,13 +354,11 @@ describe('ProjectDeleter', function () {
         .resolves(ctx.project)
     })
 
-    it('rejects deleting a linked group before flushing or archiving anything', async ctx => {
-      ctx.db.githubSyncProjectStates.findOne.resolves({
-        groupId: new ObjectId(),
-      })
-      await expect(
-        ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
-      ).to.be.rejectedWith('Unlink the GitHub project')
+    it('delegates grouped deletion before running native single-project operations', async ctx => {
+      const groupId = new ObjectId()
+      ctx.db.githubSyncProjectStates.findOne.resolves({ groupId })
+      await ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
+      expect(ctx.groupLifecycle.deleteGroup).toHaveBeenCalledWith(ctx.project._id, groupId, {})
       sinon.assert.notCalled(
         ctx.DocumentUpdaterHandler.promises.flushProjectToMongoAndDelete
       )
@@ -364,7 +369,7 @@ describe('ProjectDeleter', function () {
       ctx.project.githubSyncRootProjectId = new ObjectId()
       await expect(
         ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
-      ).to.be.rejectedWith('Unlink the GitHub project')
+      ).to.be.rejectedWith('no valid group')
       sinon.assert.notCalled(
         ctx.DocumentUpdaterHandler.promises.flushProjectToMongoAndDelete
       )
@@ -393,6 +398,28 @@ describe('ProjectDeleter', function () {
         deletedReason: 'user',
       })
       ctx.DeletedProjectMock.verify()
+    })
+
+    it('stores the manifest and current shared ACL in deletion metadata, without replacing branch-local project fields', async ctx => {
+      const groupId = new ObjectId()
+      ctx.db.githubSyncProjectStates.findOne.resolves({ groupId })
+      const access = { ...ctx.project, owner_ref: new ObjectId(), collaberator_refs: [new ObjectId()] }
+      const recovery = { groupId: String(groupId), rootProjectId: String(ctx.project._id), projectIds: [String(ctx.project._id)] }
+      ctx.ProjectMock.expects('deleteOne').chain('exec').resolves()
+      ctx.DeletedProjectMock.expects('updateOne').withArgs(
+        { 'deleterData.deletedProjectId': ctx.project._id },
+        {
+          project: ctx.project,
+          deleterData: { ...ctx.deleterData, deletedProjectOwnerId: access.owner_ref, deletedProjectCollaboratorIds: access.collaberator_refs },
+          githubSyncGroup: recovery,
+        },
+        { upsert: true }
+      ).resolves()
+      await ctx.lifecycleContext.runGroupLifecycle({ ...recovery, access, recovery, deletedAt: new Date() }, () =>
+        ctx.ProjectDeleter.promises.deleteProject(ctx.project._id)
+      )
+      ctx.DeletedProjectMock.verify()
+      expect(ctx.groupLifecycle.deleteGroup).not.toHaveBeenCalled()
     })
 
     it('should flushProjectToMongoAndDelete in doc updater', async function (ctx) {
@@ -832,6 +859,22 @@ describe('ProjectDeleter', function () {
       ctx.DeletedProjectMock.expects('deleteOne').chain('exec').resolves()
     })
 
+    it('delegates restoration of a grouped tombstone before inserting any project', async ctx => {
+      ctx.deletedProject.githubSyncGroup = { groupId: 'group', projectIds: [String(ctx.project._id)] }
+      const restored = await ctx.ProjectDeleter.promises.undeleteProject(ctx.project._id)
+      expect(restored).toEqual({ restored: 'group' })
+      expect(ctx.groupLifecycle.restoreGroup).toHaveBeenCalledWith(ctx.deletedProject.githubSyncGroup, {})
+      sinon.assert.notCalled(ctx.db.projects.insertOne)
+    })
+
+    it('uses native restoration inside the project-scoped group operation', async ctx => {
+      const manifest = { groupId: 'group', projectIds: [String(ctx.project._id)] }
+      ctx.deletedProject.githubSyncGroup = manifest
+      await ctx.lifecycleContext.runGroupLifecycle(manifest, () => ctx.ProjectDeleter.promises.undeleteProject(ctx.project._id))
+      sinon.assert.calledOnce(ctx.db.projects.insertOne)
+      expect(ctx.groupLifecycle.restoreGroup).not.toHaveBeenCalled()
+    })
+
     it('should return not found if the project does not exist', async function (ctx) {
       await expect(
         ctx.ProjectDeleter.promises.undeleteProject(
@@ -901,6 +944,23 @@ describe('ProjectDeleter', function () {
       await ctx.ProjectDeleter.promises.undeleteProject(ctx.project._id)
       ctx.DeletedProjectMock.verify()
     })
+  })
+
+  it('delegates expiration of a grouped tombstone before destroying branch data', async ctx => {
+    const manifest = { groupId: 'group', projectIds: [String(ctx.project._id)] }
+    ctx.ProjectMock.expects('findById').chain('exec').resolves(null)
+    ctx.DeletedProjectMock.expects('findOne').chain('exec').resolves({ project: ctx.project, githubSyncGroup: manifest })
+    await ctx.ProjectDeleter.promises.expireDeletedProject(ctx.project._id)
+    expect(ctx.groupLifecycle.expireGroup).toHaveBeenCalledWith(manifest)
+    sinon.assert.notCalled(ctx.DocstoreManager.promises.destroyProject)
+    sinon.assert.notCalled(ctx.HistoryManager.promises.deleteProject)
+  })
+
+  it('retains the group recovery manifest through DeletedProject schema serialization', ctx => {
+    const manifest = { groupId: String(new ObjectId()), rootProjectId: String(ctx.project._id), projectIds: [String(ctx.project._id)] }
+    const record = new DeletedProject({ project: ctx.project, githubSyncGroup: manifest }).toObject()
+    expect(record.githubSyncGroup).toEqual(manifest)
+    expect(record.project._id).toEqual(ctx.project._id)
   })
 })
 

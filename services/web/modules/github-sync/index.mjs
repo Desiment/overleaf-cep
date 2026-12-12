@@ -26,7 +26,7 @@ if (process.env.GITHUB_SYNC_ENABLED?.toLowerCase() === 'true') {
   // Delete project sync state from mongo (hook 'projectExpired')
   Modules.hooks.attach('projectExpired', async projectId => {
     try {
-      await SyncStateManager.removeProjectState(projectId)
+      await SyncStateManager.expireProjectState(projectId)
       logger.debug({ projectId }, 'on project expire: removed Git sync state')
     } catch (err) {
       logger.warn({ projectId, err }, 'on project expire: failed to remove Git sync state')

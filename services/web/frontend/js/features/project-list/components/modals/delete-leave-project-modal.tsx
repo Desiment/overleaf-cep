@@ -61,6 +61,7 @@ function DeleteLeaveProjectModal({
       projects={[...projectsToDelete, ...projectsToLeave]}
     >
       <p>{t('about_to_delete_projects')}</p>
+      <p>{t('github_project_delete_includes_branches')}</p>
       <ProjectsList
         projects={projectsToDelete}
         projectsToDisplay={projectsToDeleteDisplay}

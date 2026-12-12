@@ -62,9 +62,20 @@ async function removeProjectState(projectId) {
   return GitHubSyncProjectStates.deleteMany(normalizeQuery({ projectId }))
 }
 
+// Retention cleanup is not unlink. It must work for dependencies and groups,
+// and must never reject a project whose retained content is being destroyed.
+async function expireProjectState(projectId) {
+  const state = await GitHubSyncProjectStates.findOne(normalizeQuery({ projectId })).lean()
+  await GitHubSyncProjectStates.deleteMany(normalizeQuery({ projectId }))
+  if (state?.groupId && !(await GitHubSyncProjectStates.countDocuments({ groupId: state.groupId }))) {
+    await GitHubSyncProjectGroups.deleteOne({ _id: state.groupId })
+  }
+}
+
 export default {
   getProjectState,
   createProjectState,
   updateProjectState,
   removeProjectState,
+  expireProjectState,
 }

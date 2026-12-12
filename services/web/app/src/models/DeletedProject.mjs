@@ -27,6 +27,9 @@ const DeletedProjectSchema = new Schema(
   {
     deleterData: DeleterDataSchema,
     project: ProjectSchema,
+    // Membership only; OAuth credentials are never copied here. GitHub group
+    // and Sync records are retained separately until the whole group expires.
+    githubSyncGroup: { type: Schema.Types.Mixed },
   },
   { collection: 'deletedProjects', minimize: false }
 )

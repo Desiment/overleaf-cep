@@ -40,6 +40,7 @@ function DeleteProjectModal({
       projects={projects}
     >
       <p>{t('about_to_delete_projects')}</p>
+      <p>{t('github_project_delete_includes_branches')}</p>
       <ProjectsList projects={projects} projectsToDisplay={projectsToDisplay} />
       <Notification
         content={t('this_action_cannot_be_undone')}

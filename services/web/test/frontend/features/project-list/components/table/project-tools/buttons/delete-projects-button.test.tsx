@@ -28,5 +28,6 @@ describe('<DeleteProjectsButton />', function () {
     const btn = screen.getByRole('button', { name: /delete/i })
     fireEvent.click(btn)
     screen.getByRole('heading', { name: /delete projects/i })
+    screen.getByText(/deletes all its Overleaf branches/)
   })
 })
