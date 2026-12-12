@@ -1,6 +1,7 @@
 import { vi, expect, describe, beforeEach, it } from 'vitest'
 import Path from 'node:path'
 import sinon from 'sinon'
+import assert from 'node:assert/strict'
 import Metrics from '../../../app/js/Metrics.js'
 
 const MODULE_PATH = Path.join(
@@ -165,6 +166,12 @@ describe('CompileManager', () => {
     ctx.LatexMetrics = { enableLatexMkMetrics: sinon.stub() }
 
     ctx.StatsManager = { sampleRequest: sinon.stub().returns(false) }
+    ctx.SnapshotCompileManager = {
+      compileSnapshot: sinon.stub().resolves({ status: 'success', outputFiles: ctx.buildFiles }),
+      isSnapshotBuildRunning: sinon.stub().returns(false),
+      stopSnapshotBuild: sinon.stub(),
+    }
+    vi.doMock('../../../app/js/SnapshotCompileManager.js', () => ctx.SnapshotCompileManager)
 
     vi.doMock('../../../app/js/LatexRunner', () => ({
       default: ctx.LatexRunner,
@@ -283,6 +290,46 @@ describe('CompileManager', () => {
       ctx.env = {
         OVERLEAF_PROJECT_ID: ctx.projectId,
       }
+    })
+
+    it('uses the ordinary lock but no mutable resource writer for a snapshot build', async ctx => {
+      ctx.request.build = {}
+      const result = await ctx.CompileManager.promises.doCompileWithLock(ctx.request, {}, {})
+      expect(result.outputFiles).toBe(ctx.buildFiles)
+      sinon.assert.calledWith(ctx.LockManager.acquire, ctx.compileDir)
+      sinon.assert.calledOnce(ctx.lock.release)
+      sinon.assert.calledWith(ctx.SnapshotCompileManager.compileSnapshot, `${ctx.projectId}-${ctx.userId}`, ctx.request, ctx.outputDir)
+      sinon.assert.notCalled(ctx.ResourceWriter.promises.syncResourcesToDisk)
+      sinon.assert.notCalled(ctx.HistoryResourceWriter.syncResourcesToDisk)
+      sinon.assert.notCalled(ctx.LatexRunner.promises.runLatex)
+    })
+
+    it('does not replace a still-running snapshot job even after the ordinary lock expires', async ctx => {
+      ctx.SnapshotCompileManager.isSnapshotBuildRunning.returns(true)
+      await assert.rejects(ctx.CompileManager.promises.doCompileWithLock(ctx.request, {}, {}), /in progress/)
+      sinon.assert.notCalled(ctx.LockManager.acquire)
+    })
+
+    it('releases the ordinary lock after a snapshot loading failure', async ctx => {
+      ctx.request.build = {}
+      ctx.SnapshotCompileManager.compileSnapshot.rejects(new Error('missing dependency'))
+      await assert.rejects(ctx.CompileManager.promises.doCompileWithLock(ctx.request, {}, {}), /missing dependency/)
+      sinon.assert.calledOnce(ctx.lock.release)
+    })
+
+    it('routes Stop to the snapshot controller and waits for lock release', async ctx => {
+      ctx.SnapshotCompileManager.isSnapshotBuildRunning.returns(true)
+      let release
+      const released = new Promise(resolve => { release = resolve })
+      ctx.LockManager.getExistingLock = sinon.stub().returns({ waitForRelease: () => released })
+      let finished = false
+      const stop = ctx.CompileManager.promises.stopCompile(ctx.projectId, ctx.userId).then(() => { finished = true })
+      await Promise.resolve()
+      expect(finished).toBe(false)
+      sinon.assert.calledWith(ctx.SnapshotCompileManager.stopSnapshotBuild, `${ctx.projectId}-${ctx.userId}`)
+      release()
+      await stop
+      expect(finished).toBe(true)
     })
 
     describe('when the project is locked', () => {

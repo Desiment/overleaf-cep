@@ -35,8 +35,10 @@ The CLSI can be configured through the following environment variables:
 
 Further environment variables configure the [metrics module](https://github.com/overleaf/metrics-module)
 
-The internal configurable-build execution foundation and its remaining
-integration work are documented in [SNAPSHOT-BUILDS.md](SNAPSHOT-BUILDS.md).
+Configurable snapshot builds have a gated backend path, disabled by default via
+`ENABLE_SNAPSHOT_BUILDS` (required in both web and CLSI, in addition to sandboxed
+compiles). The request contract, limits and remaining scenario/UI integration are
+documented in [SNAPSHOT-BUILDS.md](SNAPSHOT-BUILDS.md).
 It is not yet exposed through the compile API or editor.
 
 ## Installation

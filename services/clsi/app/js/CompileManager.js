@@ -21,6 +21,7 @@ import SynctexOutputParser from './SynctexOutputParser.js'
 import CLSICacheHandler from './CLSICacheHandler.js'
 import StatsManager from './StatsManager.js'
 import SafeReader from './SafeReader.js'
+import { compileSnapshot, isSnapshotBuildRunning, stopSnapshotBuild } from './SnapshotCompileManager.js'
 import LatexMetrics from './LatexMetrics.js'
 import { callbackifyMultiResult } from '@overleaf/promise-utils'
 import * as HistoryResourceWriter from './HistoryResourceWriter.js'
@@ -64,11 +65,23 @@ function getOutputDir(projectId, userId) {
 
 async function doCompileWithLock(request, stats, timings) {
   const compileDir = getCompileDir(request.project_id, request.user_id)
+  const compileName = getCompileName(request.project_id, request.user_id)
+  if (isSnapshotBuildRunning(compileName)) throw new Errors.AlreadyCompilingError('snapshot compile in progress')
   request.isInitialCompile =
     (await fsPromises.mkdir(compileDir, { recursive: true })) === compileDir
   // prevent simultaneous compiles
   const lock = LockManager.acquire(compileDir)
   try {
+    if (request.build) {
+      try {
+        const result = await compileSnapshot(compileName, request, getOutputDir(request.project_id, request.user_id), stats, timings)
+        _emitMetrics(request, result.status === 'timedout' ? 'timeout' : result.status, stats, timings)
+        return result
+      } catch (error) {
+        _emitMetrics(request, error.timedout ? 'timeout' : error.terminated ? 'terminated' : 'failure', stats, timings)
+        throw error
+      }
+    }
     return await doCompile(request, stats, timings)
   } finally {
     lock.release()
@@ -414,11 +427,12 @@ async function stopCompile(projectId, userId) {
   if (lock) {
     lockReleased = lock.waitForRelease()
   } else {
-    if (!LatexRunner.isRunning(compileName)) return
+    if (!isSnapshotBuildRunning(compileName) && !LatexRunner.isRunning(compileName)) return
     logger.warn({ projectId, userId }, 'found running compile without lock')
     lockReleased = Promise.resolve()
   }
-  await LatexRunner.promises.killLatex(compileName)
+  if (isSnapshotBuildRunning(compileName)) stopSnapshotBuild(compileName)
+  else await LatexRunner.promises.killLatex(compileName)
   await lockReleased
 }
 

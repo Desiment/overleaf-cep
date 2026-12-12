@@ -1,6 +1,7 @@
 import { promisify } from 'node:util'
 import settings from '@overleaf/settings'
 import OutputCacheManager from './OutputCacheManager.js'
+import { validateSnapshotBuild } from './SnapshotBuildRequest.js'
 
 const VALID_COMPILERS = ['pdflatex', 'latex', 'xelatex', 'lualatex']
 const MAX_TIMEOUT = 600
@@ -203,6 +204,12 @@ function parse(body, callback) {
       type: 'string',
       regex: OutputCacheManager.BUILD_REGEX,
     })
+    if (compile.options.build !== undefined) {
+      response.build = validateSnapshotBuild(response, compile.options.build)
+      // Unlike the legacy path, snapshot builds always retain the selected
+      // administrative group, even when no allowlist is configured.
+      response.compileGroup = _parseAttribute('compileGroup', compile.options.compileGroup, { type: 'string' })
+    }
   } catch (error1) {
     const error = error1
     return callback(error)

@@ -215,6 +215,40 @@ describe('snapshot build sandbox', () => {
     })
   })
 
+  it('collects the standard latex log after a failed process', async ctx => {
+    ctx.container.start.mockImplementation(async () => {
+      const mount = ctx.options.HostConfig.Binds.find(bind => bind.endsWith(':/compile:rw'))
+      const source = mount.slice(0, -':/compile:rw'.length)
+      await fs.mkdir(Path.join(source, 'aux'))
+      await fs.writeFile(Path.join(source, 'aux/output.log'), 'latex failed')
+    })
+    ctx.container.wait.mockImplementation(async () => { ctx.stream.emit('end'); return { StatusCode: 1 } })
+    await ctx.run({ ...ctx.request, script: undefined, configuration: { auxdir: 'aux' } }, async result => {
+      expect(result.status).toBe('failure')
+      const log = result.files.find(file => file.path === 'output.log')
+      expect(await fs.readFile(log.file, 'utf8')).toBe('latex failed')
+    })
+  })
+
+  it('warns about an unusable optional log without discarding a successful PDF', async ctx => {
+    ctx.container.start.mockImplementation(async () => {
+      await fs.writeFile(ctx.destination('output.pdf'), '%PDF-test')
+      await fs.writeFile(ctx.destination('output.log'), '')
+    })
+    await ctx.run(ctx.request, async result => {
+      expect(result.status).toBe('success')
+      expect(result.warnings).toEqual(['build-log-unavailable', 'synctex-missing'])
+      expect(result.files.some(file => file.path === 'output.pdf')).toBe(true)
+    })
+  })
+
+  it('preserves the outer lifecycle timeout reason during execution', async ctx => {
+    const controller = new AbortController()
+    ctx.container.start.mockImplementation(async () => controller.abort(Object.assign(new Error('total timeout'), { timedout: true })))
+    await assert.rejects(ctx.module.runBuildSandbox(ctx.module.buildSandboxOptions(ctx.sandboxRequest), 1000, controller.signal), { timedout: true })
+    expect(ctx.container.remove).toHaveBeenCalledOnce()
+  })
+
   it('does not remove an active snapshot or consume outputs when container removal fails', async ctx => {
     ctx.container.remove.mockRejectedValue(new Error('Docker unavailable'))
     const consume = vi.fn()

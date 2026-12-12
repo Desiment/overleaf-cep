@@ -5,7 +5,8 @@ import { checkBuildPath } from './BuildPlan.js'
 
 // Resources must be a complete, authoritative snapshot, not an incremental
 // ResourceWriter list or a walk of a directory used by an earlier compilation.
-export async function createBuildSnapshot(root, resources, plan) {
+export async function createBuildSnapshot(root, resources, plan, signal) {
+  signal?.throwIfAborted()
   const paths = new Set()
   for (const resource of resources) {
     checkBuildPath(resource.path)
@@ -35,6 +36,7 @@ export async function createBuildSnapshot(root, resources, plan) {
       await fs.chmod(dir, 0o770)
     }
     for (const { path, content } of resources) {
+      signal?.throwIfAborted()
       const target = Path.join(snapshot.source, path)
       await fs.mkdir(Path.dirname(target), { recursive: true, mode: 0o770 })
       await fs.writeFile(target, content, { flag: 'wx', mode: 0o660 })
@@ -46,6 +48,22 @@ export async function createBuildSnapshot(root, resources, plan) {
   } catch (error) {
     await snapshot.dispose()
     throw error
+  }
+}
+
+export async function collectBuildLog(snapshot, plan, maxBytes = 50 * 1024 * 1024) {
+  const custom = plan.script !== undefined
+  const paths = custom ? ['output.log'] : [...new Set([
+    Path.posix.join(plan.configuration.auxdir, 'output.log'),
+    Path.posix.join(plan.configuration.outputdir, 'output.log'),
+  ])]
+  for (const path of paths) {
+    if (!custom && snapshot.inputPaths.has(path)) continue
+    try {
+      return await copyResult(snapshot, custom ? snapshot.delivery : snapshot.source, path, 'output.log', maxBytes)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
   }
 }
 

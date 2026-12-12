@@ -117,7 +117,9 @@ function compile(req, res, next) {
                 'error running compile'
               )
             } else {
-              if (
+              if (request.build && ['failure', 'timedout', 'terminated'].includes(result?.status)) {
+                status = result.status
+              } else if (
                 outputFiles.some(
                   file => file.path === 'output.pdf' && file.size > 0
                 )
@@ -151,6 +153,7 @@ function compile(req, res, next) {
             let clsiCacheShard
             if (
               status === 'success' &&
+              !request.build &&
               request.editorId &&
               request.populateClsiCache
             ) {
@@ -181,7 +184,8 @@ function compile(req, res, next) {
             res.status(code || 200).send({
               compile: {
                 status,
-                error: error?.message || error,
+                error: request.build ? error?.message || error || result?.error : error?.message || error,
+                ...(result?.warnings ? { warnings: result.warnings } : {}),
                 baseHistoryVersion,
                 stats,
                 timings,

@@ -111,6 +111,7 @@ async function compile(projectId, userId, options = {}) {
     clsiCacheShard,
     baseHistoryVersion,
     instanceType,
+    warnings,
   } = await ClsiManager.promises.sendRequest(
     project,
     projectId,
@@ -131,6 +132,7 @@ async function compile(projectId, userId, options = {}) {
     clsiCacheShard,
     baseHistoryVersion,
     instanceType,
+    ...(warnings ? { warnings } : {}),
   }
 }
 

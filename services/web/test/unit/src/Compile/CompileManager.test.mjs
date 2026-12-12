@@ -156,6 +156,14 @@ describe('CompileManager', function () {
       })
     })
 
+    it('forwards snapshot warnings without changing successful output delivery', async ctx => {
+      ctx.ClsiManager.promises.sendRequest.resolves({ status: 'success', outputFiles: ctx.outputFiles, warnings: ['synctex-missing'] })
+      const result = await ctx.CompileManager.promises.compile(ctx.project_id, ctx.user_id, {})
+      expect(result.status).to.equal('success')
+      expect(result.warnings).to.deep.equal(['synctex-missing'])
+      expect(result.outputFiles).to.equal(ctx.outputFiles)
+    })
+
     describe('successfully', function () {
       let result
       beforeEach(async function (ctx) {

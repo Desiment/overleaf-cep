@@ -1,4 +1,4 @@
-import { vi, describe, beforeEach, it } from 'vitest'
+import { vi, describe, beforeEach, it, expect } from 'vitest'
 import sinon from 'sinon'
 import Errors from '../../../app/js/Errors.js'
 import path from 'node:path'
@@ -113,6 +113,41 @@ describe('CompileController', () => {
           })
         })
     })
+
+    it('does not turn a failed snapshot process into success based on its PDF', ctx => {
+      ctx.request.build = {}
+      ctx.CompileManager.doCompileWithLock.callsFake((_req, _stats, _timings, callback) => callback(null, {
+        status: 'failure', outputFiles: ctx.output_files, buildId: ctx.buildId, error: 'process failed',
+      }))
+      ctx.CompileController.compile(ctx.req, ctx.res)
+      expect(ctx.res.send.firstCall.args[0].compile.status).toBe('failure')
+      expect(ctx.res.send.firstCall.args[0].compile.error).toBe('process failed')
+      sinon.assert.calledWith(ctx.res.status, 200)
+    })
+
+    it('preserves successful PDF delivery with a missing-SyncTeX warning', ctx => {
+      ctx.request.build = {}
+      ctx.CompileManager.doCompileWithLock.callsFake((_req, _stats, _timings, callback) => callback(null, {
+        status: 'success', outputFiles: ctx.output_files, buildId: ctx.buildId, warnings: ['synctex-missing'],
+      }))
+      ctx.CompileController.compile(ctx.req, ctx.res)
+      const result = ctx.res.send.firstCall.args[0].compile
+      expect(result.status).toBe('success')
+      expect(result.warnings).toEqual(['synctex-missing'])
+      expect(result.outputFiles[0].url).toContain('/build/1234-5678/output/output.pdf')
+    })
+
+    for (const status of ['timedout', 'terminated']) {
+      it(`preserves snapshot ${status} with cached command logs`, ctx => {
+        ctx.request.build = {}
+        ctx.CompileManager.doCompileWithLock.callsFake((_req, _stats, _timings, callback) => callback(null, {
+          status, outputFiles: ctx.output_files.slice(1), buildId: ctx.buildId,
+        }))
+        ctx.CompileController.compile(ctx.req, ctx.res)
+        expect(ctx.res.send.firstCall.args[0].compile.status).toBe(status)
+        expect(ctx.res.send.firstCall.args[0].compile.outputFiles).toHaveLength(1)
+      })
+    }
 
     describe('successfully', () => {
       beforeEach(ctx => {

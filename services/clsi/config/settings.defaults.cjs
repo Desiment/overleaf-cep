@@ -7,6 +7,8 @@ const CLSI_SERVER_ID = os.hostname().replace('-ctr', '')
 
 module.exports = {
   compileSizeLimit: process.env.COMPILE_SIZE_LIMIT || '7mb',
+  // Rollout gate only; does not enable Docker or select a scenario for users.
+  enableSnapshotBuilds: process.env.ENABLE_SNAPSHOT_BUILDS === 'true',
 
   processLifespanLimitMs:
     parseInt(process.env.PROCESS_LIFE_SPAN_LIMIT_MS) || 60 * 60 * 24 * 1000 * 2,

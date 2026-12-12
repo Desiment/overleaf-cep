@@ -192,7 +192,7 @@ async function sendRequestOnce(project, projectId, userId, options) {
     } else {
       throw OError.tag(err, 'Could not build request to CLSI', {
         projectId,
-        options,
+        options: options.build ? _.omit(options, 'build') : options,
       })
     }
   }
@@ -321,7 +321,7 @@ async function _sendBuiltRequest(projectId, userId, req, options) {
   )
   collectMetricsOnBlgFiles(outputFiles)
   const compile = response?.compile || {}
-  if (compile.baseHistoryVersion) {
+  if (compile.baseHistoryVersion && !req.compile?.options?.build) {
     await setBaseHistoryVersion(projectId, userId, compile.baseHistoryVersion)
   }
   return {
@@ -335,6 +335,7 @@ async function _sendBuiltRequest(projectId, userId, req, options) {
     clsiCacheShard: compile.clsiCacheShard,
     baseHistoryVersion: compile.baseHistoryVersion,
     instanceType: compile.instanceType,
+    ...(compile.warnings ? { warnings: compile.warnings } : {}),
   }
 }
 
@@ -546,6 +547,8 @@ async function _makeNewBackendRequest(
   url,
   opts
 ) {
+  // A selected script is one build, not a candidate for shadow execution.
+  if (opts.json?.compile?.options?.build) return null
   if (Settings.apis.clsi_new?.url == null) {
     return null
   }
@@ -753,6 +756,15 @@ async function _buildRequest(project, projectId, userId, options) {
     project.compiler = Settings.defaultLatexCompiler
   }
   const historyId = project.overleaf.history.id
+  if (options.build !== undefined) {
+    if (Settings.enableSnapshotBuilds !== true || !options.build ||
+        typeof options.build !== 'object' || Array.isArray(options.build)) {
+      throw new Error('Snapshot builds are not enabled or the build configuration is invalid')
+    }
+    // Always include the accepted full snapshot. Never downgrade a failed
+    // scenario request to the mutable/incremental legacy compilation path.
+    return await _buildRequestFromHistoryFull(projectId, historyId, options, project)
+  }
   let { baseHistoryVersion } = options
 
   if (options.compileFromHistory && !baseHistoryVersion) {
@@ -1192,6 +1204,7 @@ function _finaliseRequest(projectId, options, project, docs, files) {
   return {
     compile: {
       options: {
+        ...(options.build ? { build: options.build } : {}),
         historyId: options.historyId?.toString(), // send as string, if set
         buildId: options.buildId,
         editorId: options.editorId,
@@ -1213,12 +1226,13 @@ function _finaliseRequest(projectId, options, project, docs, files) {
         compileGroup: options.compileGroup,
         // Overleaf alpha/staff users get compileGroup=alpha (via getProjectCompileLimits in CompileManager), enroll them into the premium rollout of clsi-cache.
         compileFromClsiCache:
+          !options.build &&
           // enable for premium compiles
           (hasPremiumCompiles ||
             // enable for free for short period when we saw low capacity
             enableCompileFromCacheUntil > Date.now()) &&
           options.compileFromClsiCache,
-        populateClsiCache: options.populateClsiCache,
+        populateClsiCache: options.build ? false : options.populateClsiCache,
         enablePdfCaching:
           (Settings.enablePdfCaching && options.enablePdfCaching) || false,
         pdfCachingMinChunkSize: options.pdfCachingMinChunkSize,

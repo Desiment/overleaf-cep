@@ -162,7 +162,8 @@ export default OutputCacheManager = {
             outputFiles,
             compileDir,
             outputDir,
-            buildId
+            buildId,
+            { archiveFromCache: Boolean(request.build) }
           ),
         function (err, result) {
           if (err) {
@@ -217,8 +218,14 @@ export default OutputCacheManager = {
     compileDir,
     outputDir,
     buildId,
+    options,
     callback
   ) {
+    // Keep existing direct callers compatible with the callback-only form.
+    if (typeof options === 'function') {
+      callback = options
+      options = {}
+    }
     // make a compileDir/CACHE_SUBDIR/build_id directory and
     // copy all the output files into it
     // Put the files into a new cache subdirectory
@@ -227,24 +234,18 @@ export default OutputCacheManager = {
       OutputCacheManager.CACHE_SUBDIR,
       buildId
     )
-    // Is it a per-user compile? check if compile directory is PROJECTID-USERID
-    const perUser = Path.basename(compileDir).match(
+    // Snapshot results are temporary. Derive per-user identity from the
+    // persistent project/user output directory, not the source directory.
+    const perUser = Path.basename(outputDir).match(
       /^[0-9a-f]{24}-[0-9a-f]{24}$/
     )
 
-    // Archive logs in background
-    if (Settings.clsi?.archive_logs || Settings.clsi?.strace) {
-      OutputCacheManager.archiveLogs(
-        outputFiles,
-        compileDir,
-        outputDir,
-        buildId,
-        function (err) {
-          if (err) {
-            return logger.warn({ err }, 'erroring archiving log files')
-          }
-        }
-      )
+    // Legacy strace files are intentionally excluded from the public cache.
+    // Keep their original archival path; snapshot builds have no such files.
+    if (!options.archiveFromCache && (Settings.clsi?.archive_logs || Settings.clsi?.strace)) {
+      OutputCacheManager.archiveLogs(outputFiles, compileDir, outputDir, buildId, err => {
+        if (err) logger.warn({ err }, 'error archiving log files')
+      })
     }
 
     // make the new cache directory
@@ -307,6 +308,12 @@ export default OutputCacheManager = {
                 }
               })
             } else {
+              // A caller may delete its temporary source after this callback.
+              if (options.archiveFromCache && (Settings.clsi?.archive_logs || Settings.clsi?.strace)) {
+                OutputCacheManager.archiveLogs(results, cacheDir, outputDir, buildId, err => {
+                  if (err) logger.warn({ err }, 'error archiving log files')
+                })
+              }
               // pass back the list of new files in the cache
               callback(null, results)
               // let file expiry run in the background, expire all previous files if per-user

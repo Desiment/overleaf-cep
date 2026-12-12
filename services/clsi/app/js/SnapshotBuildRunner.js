@@ -2,16 +2,16 @@ import fs from 'node:fs/promises'
 import Path from 'node:path'
 import Settings from '@overleaf/settings'
 import { createBuildPlan } from './BuildPlan.js'
-import { createBuildSnapshot, collectBuildOutput } from './BuildSnapshot.js'
+import { createBuildSnapshot, collectBuildOutput, collectBuildLog } from './BuildSnapshot.js'
 import { buildSandboxOptions, runBuildSandbox } from './BuildSandbox.js'
 
-// Internal API only: not yet reachable from the compile HTTP endpoint. `consume`
+// Used by the gated snapshot compile adapter. `consume`
 // must copy results to the normal output cache before this function returns.
 export async function runSnapshotBuild(request, consume) {
   if (typeof consume !== 'function') throw new Error('Build output consumer is required')
   if (Settings.clsi?.dockerRunner !== true) throw new Error('Snapshot builds require sandboxed compiles')
   const plan = createBuildPlan({ ...request, resourcePaths: request.resources.map(resource => resource.path) })
-  const snapshot = await createBuildSnapshot(Settings.path.compilesDir, request.resources, plan)
+  const snapshot = await createBuildSnapshot(Settings.path.compilesDir, request.resources, plan, request.signal)
   let cleanupSafe = true
   try {
     const timeout = request.timeout ?? 60000
@@ -35,9 +35,18 @@ export async function runSnapshotBuild(request, consume) {
       logs.push({ path: `output.${name}`, file, size: Buffer.byteLength(text) })
     }
     let result = { files: [], warnings: [] }
+    try {
+      const log = await collectBuildLog(snapshot, plan, Settings.maxUploadSize)
+      if (log) logs.push(log)
+    } catch {
+      // A malformed optional log must not hide the command output or valid PDF.
+      result.warnings.push('build-log-unavailable')
+    }
     if (!failure) {
       try {
-        result = await collectBuildOutput(snapshot, plan, Settings.maxUploadSize)
+        const collected = await collectBuildOutput(snapshot, plan, Settings.maxUploadSize)
+        result.files = collected.files
+        result.warnings.push(...collected.warnings)
       } catch (error) {
         failure = error
       }

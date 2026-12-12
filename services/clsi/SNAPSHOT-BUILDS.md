@@ -1,9 +1,79 @@
-# Configurable builds: execution foundation
+# Configurable builds: execution and backend integration
 
-This is the first local increment for the configurable-build requirements in
-`REQUIREMENTS_SIMPLIFIED.md`. It is an **internal execution API**, not an enabled
-feature. Neither the compile HTTP schema nor the web UI invokes it yet. The
-existing Compile route still uses its existing workspace and runner.
+These are the first two local increments for the configurable-build requirements
+in `REQUIREMENTS_SIMPLIFIED.md`: isolated execution and gated backend integration.
+The CLSI compile HTTP endpoint can now invoke the runner, but the web UI does not
+select it yet. Requests without `compile.options.build` retain the legacy path.
+The new mode is disabled by default and has not been deployed.
+
+## Backend request contract
+
+Both web and CLSI require `ENABLE_SNAPSHOT_BUILDS=true`; CLSI additionally requires
+`SANDBOXED_COMPILES=true`. These gates do not select a scenario or enable Docker.
+An internal caller selects the new mode with:
+
+```json
+{
+  "compile": {
+    "options": {
+      "build": { "rootFile": "main.tex", "outputdir": "pdf", "auxdir": "aux" },
+      "syncType": "history-full",
+      "historyId": "42",
+      "compiler": "pdflatex",
+      "timeout": 60,
+      "compileGroup": "standard"
+    },
+    "rootResourcePath": "main.tex",
+    "baseHistoryVersion": 0,
+    "rawSnapshot": { "files": { "main.tex": { "content": "..." } } },
+    "rawChangeOperations": [],
+    "globalBlobs": []
+  }
+}
+```
+
+`build: {}` selects standard latexmk. An optional `build.script` selects a custom
+shell script. Only `script`, `rootFile`, `outputdir` and `auxdir` are accepted in
+`build`; image, compiler, group and timeout remain ordinary compile options.
+The selected file is `rootResourcePath`. HTTP timeout is in seconds and is parsed
+into milliseconds as on the legacy route. Only `-file-line-error` is supported
+in the optional compiler flags list. Draft, PNG conversion, checkpointing,
+legacy check modes, mixed resource lists and CLSI-cache requests are rejected.
+
+`SnapshotResourceLoader` reconstructs the complete snapshot with editor-core and
+applies all supplied history operations. It loads text, range metadata and binary
+dependencies only from the configured filestore, verifies Git blob hashes and
+rejects redirects. Empty blobs do not require a lookup. Missing blobs fail the
+build; no partial manifest, mutable workspace, GitHub fetch or incremental-history
+cache is substituted. `.gitignore` does not filter the snapshot. Tracked deletions
+are omitted from compilation text, as on the legacy history path.
+
+Each downloaded or materialized file is limited by `maxUploadSize`. Downloaded
+bytes and materialized bytes each have an aggregate limit of six times that value.
+The normal HTTP request-body bound still applies. The loader processes files
+sequentially and drains outstanding text/range reads before releasing the job.
+
+Web `ClsiManager` flushes accepted edits and obtains a full history snapshot for
+every selected build, regardless of the previous incremental baseline. Failure
+does not fall back to legacy resource preparation. A selected script is not sent
+to the shadow backend. Its returned version does not advance the legacy workspace
+baseline, and its result is not published to the separate CLSI workspace cache.
+
+`SnapshotCompileManager` runs under the existing project/user lock and concurrency
+policy. Stop cancels resource reads or execution and waits for lock release.
+Pending cache writes drain before release; Stop or timeout during that wait wins
+over a successful process status. An active snapshot job also prevents replacement
+after a lock expiry. The total deadline is process timeout plus the existing
+two-minute loading grace; the runner separately enforces process timeout.
+
+Validated artifacts are copied through the ordinary `OutputCacheManager` before
+snapshot disposal. Returned file records do not expose private host paths. Snapshot
+log archival reads the durable output cache; legacy archival still reads its old
+source so private strace files remain archived without becoming public outputs.
+Per-user retention uses the persistent output directory identity. Failure,
+termination and timeout are not reclassified as success merely because a PDF exists.
+Warnings are forwarded through the web manager/controller response, but no browser
+warning presentation is added in this increment.
 
 ## Internal contract
 
@@ -25,7 +95,7 @@ Every call writes fresh copies under `compilesDir/snapshot-<random>/source`.
 There is no `.gitignore` filter, hard-link sharing, incremental resource reuse,
 or copy from an earlier compilation directory. It never writes to Overleaf
 documents or publishes build artifacts to GitHub. Resource download limits and
-accepted-history-version selection belong to the future caller, before execution.
+accepted-history-version selection are enforced by the backend adapter above.
 
 The container sees only:
 
@@ -95,6 +165,10 @@ are retained (each capped at 2 MiB), even for nonzero exits. Container creation
 and initial attachment are Docker control-plane operations; the execution timer
 starts after attachment, before starting the process.
 
+An optional `output.log` is retained even after a failed process. Standard builds
+search `auxdir`, then `outputdir`; custom scripts can deliver it beside the PDF.
+An unusable optional log produces `build-log-unavailable`, not a PDF failure.
+
 Results are read only after container removal. The collector refuses symlink
 parents, symlink files, hard-linked files and special files. It enforces the
 existing `maxUploadSize` per result file, copies only explicit artifacts to the
@@ -110,21 +184,18 @@ work. This API has no durable job-resumption guarantee.
 
 ## What remains before enabling the feature
 
-1. Connect the accepted full history/docupdater snapshot and blob resolution.
-   Do not use the explicitly insecure ResourceWriter incremental resource list
-   as a source manifest. Wire compile locking, concurrency, metrics and Stop.
-2. Add shared scenario/settings persistence with editor-only modification,
+1. Add shared scenario/settings persistence with editor-only modification,
    per-user project selection and the Compile context menu.
-3. Connect the usual output cache and PDF/log UI, including latexmk log files,
-   missing-SyncTeX warning and source↔PDF path mapping. `/compile` is an explicit
+2. Connect scenario selection to the PDF/log UI, missing-SyncTeX warning display
+   and source↔PDF path mapping. `/compile` is an explicit
    mapping anchor, not yet a completed navigation integration.
-4. Verify a build image supplies shell, `make`, `just` and the required LaTeX
+3. Verify a build image supplies shell, `make`, `just` and the required LaTeX
    tools, and supports this runner without relying on its old entrypoint.
-5. Add real-container tests for isolation, limits, cancellation, permissions,
+4. Add real-container tests for isolation, limits, cancellation, permissions,
    artifact delivery and TeX/SyncTeX behavior. Current Docker tests use mocks;
    they validate requested options and lifecycle, not kernel isolation.
 
-No requirements checkbox is marked complete by this foundation alone. No build
+No requirements checkbox is marked complete by these backend increments. No build
 image, infrastructure, production configuration or example teaching repo was
 changed. No Docker daemon was invoked by the new unit tests.
 
@@ -139,13 +210,27 @@ TMPDIR=/tmp/opencode yarn workspace @overleaf/clsi test:unit \
   test/unit/js/LatexRunner.test.js test/unit/js/CompileManager.test.js \
   test/unit/js/CompileController.test.js test/unit/js/RequestParser.test.js \
   test/unit/js/Schemas.test.js test/unit/js/HistoryResourceWriter.test.js \
-  test/unit/js/OutputFileFinder.test.js test/unit/js/SynctexOutputParser.test.js
+  test/unit/js/OutputFileFinder.test.js test/unit/js/SynctexOutputParser.test.js \
+  test/unit/js/SnapshotResourceLoader.test.js test/unit/js/SnapshotBuildRequest.test.js \
+  test/unit/js/SnapshotCompileManager.test.js test/unit/js/SnapshotPipeline.test.js
 ```
 
-Local verification on 2026-12-12: **238 tests passed in 12 files**, including
-42 new tests in three files. CLSI `types:check`, nine JS/MJS syntax checks and
-`git diff --check` passed. The initial new test run failed because the
-implementation modules did not exist.
+Backend integration verification on 2026-12-12: **275 tests passed in 16 files**
+(foundation baseline: 238 tests in 12 files). CLSI `types:check`, syntax checks
+for all 27 changed JS/MJS/CJS files and `git diff --check` passed.
+The pipeline tests use real temporary files and the
+real snapshot/runner/output cache, with mocked Docker and filestore. They verify
+post-disposal PDF/log retrieval, delayed archival and failed-process log delivery.
+The initial loader test run failed before its implementation existed.
+
+The three web Compile unit suites report **189 passed, six failed**. The six
+failures concern existing parameter-validation expectations in CompileController;
+all six also reproduce with the committed HEAD controller loaded instead of the
+modified source. New full-history/gate/no-fallback/no-shadow/baseline/warning tests
+pass. These unrelated validation failures are not changed here.
+Web `type-check:backend` is blocked by TS1128 at line 509 of
+`test/unit/src/LinkedFiles/LinkedFilesController.test.mjs`; that file's Git blob
+matches HEAD exactly. It is not modified as part of this build integration.
 
 The broader unit run is not green: five unchanged ConversionController tests
 fail, also when run alone with its filesystem and conversion dependencies mocked.

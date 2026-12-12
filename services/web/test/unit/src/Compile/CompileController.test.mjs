@@ -209,6 +209,15 @@ describe('CompileController', function () {
       })
     })
 
+    it('includes snapshot warnings in the ordinary compile response', async ctx => {
+      ctx.CompileManager.promises.compile.resolves({ status: 'success', outputFiles: ctx.outputFiles, warnings: ['synctex-missing'] })
+      await ctx.CompileController.compile(ctx.req, ctx.res, ctx.next)
+      const result = JSON.parse(ctx.res.body)
+      expect(result.status).to.equal('success')
+      expect(result.warnings).to.deep.equal(['synctex-missing'])
+      expect(result.outputFiles).to.deep.equal(ctx.outputFiles)
+    })
+
     describe('pdfDownloadDomain', function () {
       beforeEach(function (ctx) {
         ctx.settings.pdfDownloadDomain = 'https://compiles.overleaf.test'

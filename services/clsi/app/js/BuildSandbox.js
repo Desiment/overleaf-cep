@@ -91,7 +91,9 @@ function outputBuffer() {
 // Resolves only after container removal. The caller must not read build outputs
 // or remove the snapshot while a container can still write to its bind mounts.
 export async function runBuildSandbox(options, timeout, signal) {
-  if (signal?.aborted) throw Object.assign(new Error('Build stopped'), { terminated: true })
+  const interruption = () => signal?.reason?.timedout || signal?.reason?.terminated
+    ? signal.reason : Object.assign(new Error('Build stopped'), { terminated: true })
+  if (signal?.aborted) throw interruption()
   const docker = new Docker()
   const stdout = outputBuffer(), stderr = outputBuffer()
   let container, stream, timer, stop
@@ -104,12 +106,12 @@ export async function runBuildSandbox(options, timeout, signal) {
     })
     docker.modem.demuxStream(stream, stdout, stderr)
     const interrupted = new Promise((resolve, reject) => {
-      stop = () => reject(Object.assign(new Error('Build stopped'), { terminated: true }))
+      stop = () => reject(interruption())
       signal?.addEventListener('abort', stop, { once: true })
       timer = setTimeout(() => reject(Object.assign(new Error('Build timed out'), { timedout: true })), timeout)
     })
     const completion = (async () => {
-      if (signal?.aborted) throw Object.assign(new Error('Build stopped'), { terminated: true })
+      if (signal?.aborted) throw interruption()
       await container.start()
       const [result] = await Promise.all([container.wait(), ended])
       if (result.StatusCode !== 0) {

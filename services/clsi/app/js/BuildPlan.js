@@ -13,7 +13,7 @@ export function checkBuildPath(path, allowRoot = false) {
 }
 
 // Internal execution contract. Never serialize the database Project object.
-export function createBuildPlan({ selectedFile, configuration = {}, script, resourcePaths = [], stopOnFirstError = false }) {
+export function createBuildPlan({ selectedFile, configuration = {}, script, resourcePaths = [], stopOnFirstError = false, flags = [] }) {
   checkBuildPath(selectedFile)
   const config = {
     compiler: configuration.compiler ?? 'pdflatex',
@@ -22,6 +22,9 @@ export function createBuildPlan({ selectedFile, configuration = {}, script, reso
     auxdir: checkBuildPath(configuration.auxdir ?? '.', true),
   }
   if (!Object.hasOwn(COMPILERS, config.compiler)) throw new Error('Unknown build compiler')
+  if (!Array.isArray(flags) || flags.some(flag => flag !== '-file-line-error')) {
+    throw new Error('Unsupported snapshot build compiler flags')
+  }
   if (script !== undefined && (typeof script !== 'string' || !script.trim() ||
       script.includes('\0') || Buffer.byteLength(script) > 64 * 1024)) {
     throw new Error('Build script must contain between 1 and 65536 bytes of shell code')
@@ -37,7 +40,7 @@ export function createBuildPlan({ selectedFile, configuration = {}, script, reso
     if (!resourcePaths.includes('latexmkrc') && !resourcePaths.includes('.latexmkrc')) {
       command.push(`-outdir=${config.outputdir}`, `-auxdir=${config.auxdir}`)
     }
-    command.push(stopOnFirstError ? '-halt-on-error' : '-f', COMPILERS[config.compiler], `./${selectedFile}`)
+    command.push(...flags, stopOnFirstError ? '-halt-on-error' : '-f', COMPILERS[config.compiler], `./${selectedFile}`)
   }
   return { selectedFile, configuration: config, script, command, cwd: '/compile' }
 }

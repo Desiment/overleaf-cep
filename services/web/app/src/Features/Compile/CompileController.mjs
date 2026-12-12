@@ -481,6 +481,7 @@ const _CompileController = {
       buildId,
       clsiCacheShard,
       instanceType,
+      warnings,
     } = await CompileManager.promises
       .compile(projectId, userId, options)
       .catch(error => {
@@ -577,6 +578,7 @@ const _CompileController = {
     res.json({
       status,
       outputFiles,
+      ...(warnings ? { warnings } : {}),
       outputFilesArchive,
       compileGroup: limits?.compileGroup,
       clsiServerId,

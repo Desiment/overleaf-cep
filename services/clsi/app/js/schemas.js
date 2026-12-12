@@ -59,6 +59,12 @@ const VALID_CLSI_PERF_VARIANTS = [
 const historyIdSchema = zz.projectHistoryId()
 
 const compileOptionsSchema = z.strictObject({
+  build: z.strictObject({
+    script: z.string().min(1).max(65536).optional(),
+    rootFile: zz.filepath().optional(),
+    outputdir: z.string().optional(),
+    auxdir: z.string().optional(),
+  }).optional(),
   metricsPath: z.string().optional(),
   metricsMethod: z.string().optional(),
   compiler: z.enum(VALID_COMPILERS).optional(),

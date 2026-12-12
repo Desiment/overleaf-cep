@@ -5,6 +5,7 @@ import tk from 'timekeeper'
 import { RequestFailedError } from '@overleaf/fetch-utils'
 import Errors from '../../../../app/src/Features/Errors/Errors.js'
 import _ from 'lodash'
+import assert from 'node:assert/strict'
 
 const FILESTORE_URL = 'http://filestore.example.com'
 const CLSI_HOST = 'clsi.example.com'
@@ -604,6 +605,49 @@ describe('ClsiManager', function () {
         ])
         ctx.ProjectEntityHandler.getAllDocPathsFromProject.returns({
           'mock-doc-id-1': 'main.tex',
+        })
+      })
+
+      describe('snapshot build preparation', () => {
+        beforeEach(ctx => { ctx.Settings.enableSnapshotBuilds = true })
+
+        it('forces a full accepted history snapshot even when incremental or legacy mode was requested', async ctx => {
+          const build = { script: 'make "$1"', rootFile: 'main.tex', outputdir: 'pdf', auxdir: 'aux' }
+          await sendHistoryRequest(ctx, { build, compileFromHistory: false, baseHistoryVersion: 100, populateClsiCache: true, compileFromClsiCache: true })
+          const body = ctx.FetchUtils.fetchStringWithResponse.firstCall.args[1].json.compile
+          expect(body.options).to.include({ syncType: 'history-full', historyId: '42', compileFromClsiCache: false, populateClsiCache: false })
+          expect(body.options.build).to.deep.equal(build)
+          expect(body.rawSnapshot).to.deep.equal({ files: {} })
+          expect(body.resources).to.deep.equal([])
+          sinon.assert.called(ctx.HistoryManager.promises.flushProject)
+          sinon.assert.notCalled(ctx.HistoryManager.promises.getChangesWithHistoryId)
+          sinon.assert.notCalled(ctx.ProjectEntityHandler.promises.getAllDocs)
+          sinon.assert.notCalled(ctx.DocumentUpdaterHandler.promises.getProjectDocsIfMatch)
+        })
+
+        it('does not silently downgrade when the history flush fails', async ctx => {
+          ctx.HistoryManager.promises.flushProject.rejects(new Error('history unavailable'))
+          await assert.rejects(sendHistoryRequest(ctx, { build: {} }), /history unavailable/)
+          sinon.assert.notCalled(ctx.FetchUtils.fetchStringWithResponse)
+          sinon.assert.notCalled(ctx.ProjectEntityHandler.promises.getAllDocs)
+          sinon.assert.notCalled(ctx.DocumentUpdaterHandler.promises.getProjectDocsIfMatch)
+        })
+
+        it('requires the rollout gate before flushing or posting a build', async ctx => {
+          ctx.Settings.enableSnapshotBuilds = false
+          await assert.rejects(sendHistoryRequest(ctx, { build: {} }), /not enabled/)
+          sinon.assert.notCalled(ctx.HistoryManager.promises.flushProject)
+          sinon.assert.notCalled(ctx.FetchUtils.fetchStringWithResponse)
+        })
+
+        it('does not mirror the script to a second backend or replace the legacy history baseline', async ctx => {
+          ctx.Settings.apis.clsi_new.url = 'http://new-clsi.example.com'
+          ctx.responseBody.compile.baseHistoryVersion = 12
+          ctx.responseBody.compile.warnings = ['synctex-missing']
+          const result = await sendHistoryRequest(ctx, { build: {} })
+          sinon.assert.calledOnce(ctx.FetchUtils.fetchStringWithResponse)
+          sinon.assert.notCalled(ctx.redis.setex)
+          expect(result.warnings).to.deep.equal(['synctex-missing'])
         })
       })
 
