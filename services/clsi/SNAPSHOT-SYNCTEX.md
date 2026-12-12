@@ -21,10 +21,11 @@ paths, including pinned dependencies. TeX distribution files outside that root
 are not project documents. Generated files absent from the source snapshot cannot
 be navigation targets.
 
-TeX's generated `.aux` bookkeeping is also listed as SyncTeX input. When absent
-from the manifest, it is ignored without a warning rather than reporting every
-normal build as partially unmapped. Manifest files ending in `.aux` still follow
-normal mapping; other unmapped generated sources still produce a warning.
+TeX's `.aux`, Memoize's `.mmz.log`, and XSIM's `.xsim` bookkeeping are also listed
+as SyncTeX inputs. When absent from the manifest, they are ignored without a
+warning rather than reporting a normal build as partially unmapped. Manifest
+files with these suffixes still follow normal mapping, including ambiguity
+checks; other unmapped generated sources still produce a warning.
 
 A custom script may change directory. A relative input can be mapped only when
 the possible source directories agree on one manifest file. Duplicate basenames
@@ -56,14 +57,53 @@ log entries without requiring an `output.log`. Unknown warning codes are not
 rendered as arbitrary messages. Command stdout/stderr are shown as plain text in
 the raw log, not interpreted as TeX diagnostics or HTML.
 
-## Release checks still required
+## LuaTeX/PGF fading compatibility in the QA course
+
+The Debian QA image `overleaf-qa-tex:2025.5` uses LuaTeX 1.18. With TikZ's
+`fadings` library, this engine records preamble PDF forms as multiple SyncTeX
+page-1 blocks. `synctex edit` then selects a form in `pgflibraryfadings.code.tex`
+instead of the document. This reproduces outside Overleaf with:
+
+```tex
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fadings}
+\begin{document}
+First paragraph of the actual document.
+
+Second paragraph for reverse navigation.
+\end{document}
+```
+
+Compile using `lualatex -synctex=1 main.tex`, then query
+`synctex edit -o 1:160:140:main.pdf`. The unmodified example produced nine
+`{1` records and returned the PGF library. Prefixing the input with
+`\synctex=0\AtBeginDocument{\synctex=1}` produced one page record and returned
+`main.tex`, line 7.
+
+The course QA scenario applies this prefix only to its disposable snapshot,
+without adding a newline, so original source line numbers are preserved.
+It does not rewrite the SyncTeX archive or patch the course repository. This
+is a scenario-level compatibility workaround, not a global compiler change:
+preamble navigation is intentionally unavailable, and PDF forms created later
+in a document or other TeX versions need separate checks. No upgrade fix in
+newer LuaTeX versions is claimed.
+
+The real course check now asserts no build warnings and exercises both navigation
+directions through the normal web endpoints with the displayed build/editor IDs.
+For `seminar-01.tex`, a lookup from line 30 and back returned the same source at
+line 35 (the end of its exercise). PDF rendering also passed. Two generated
+bookkeeping inputs (`seminar-01.mmz.log` and `seminar-01.xsim`) are omitted from
+navigation without the previous misleading unmapped-input warning.
+
+## Additional checks before production rollout
 
 The unit pipeline uses real temporary files, gzip and the real output cache, but
-mocks Docker and SyncTeX execution. Before rollout, verify real forward/reverse
-queries with standard latexmk and custom scripts, relative/absolute paths, nested
-outputs, repeated source names, pinned dependencies, expired builds and detached
-PDF windows. Verify performance on large real archives and deployed image/version
-compatibility. The gate remains off by default; this implementation is not deployed.
+mocks Docker and SyncTeX execution. Real standard/custom and course checks are
+recorded in [QA results](../../deploy/qa/README.md). Those checks do not cover the
+full matrix of repeated source names, pinned-dependency navigation, expired builds,
+detached PDF windows, large archives or all image versions. The gate remains off
+by default; the implementation is enabled on QA only, not production.
 
 ## Local verification (2026-12-12)
 

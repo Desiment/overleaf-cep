@@ -128,10 +128,11 @@ can include cookies and test-account credentials. Do not publish raw traces.
   two existing branches before Sync; their GitHub heads were unchanged by Sync.
 - Course `src/seminars/seminar-01.tex` compiled through the shared
   `Course just build (no solutions)` scenario and rendered in the browser with
-  `overleaf-qa-tex:2025.5`. The final successful run used rebuilt app
-  `overleaf-qa:3292b9ed91-browser-labels` and also verified translated scenario
-  labels and reuse of recorded branch project IDs. It delivered PDF and SyncTeX, with
-  `synctex-unmapped-inputs`: not all navigation paths are mapped.
+  `overleaf-qa-tex:2025.5`. The follow-up successful run used app
+  `overleaf-qa:bfda7d34f5-synctex-bookkeeping` and also verified translated
+  scenario labels, reuse of recorded branch project IDs, and both SyncTeX
+  directions through the web API. It delivered PDF and SyncTeX without warnings.
+  Reverse lookup returned the seminar source rather than a system PGF library.
 - Import fixes: shared history metadata now accepts pinned GitHub submodules
   (`c73a58eae1`), and the upload filter preserves `.latexmkrc.*` (`6f273b41f3`).
   Browser translation extraction is fixed in `3292b9ed91`.
@@ -143,6 +144,18 @@ The TeX image includes CMU fonts, Cyrillic/science packages, extra fonts (includ
 and Memoize's Perl dependencies and PATH entry points. These are build-environment
 dependencies, not edits to the course sources. Existing partial failed imports
 were preserved rather than deleted.
+
+The course scenario also works around LuaTeX 1.18 recording PGF fading forms as
+duplicate page-1 SyncTeX entries. It prefixes the selected file in the disposable
+snapshot with `\synctex=0\AtBeginDocument{\synctex=1}`, without adding a newline.
+Source files and their line numbers are unchanged in the editor/repository.
+This disables navigation within the preamble, not within the document body.
+See [the reproduction and limits](../../services/clsi/SNAPSHOT-SYNCTEX.md).
+CLSI ignores generated `.mmz.log` and `.xsim` bookkeeping alongside `.aux`, but
+continues to map supplied files and warn on ambiguity or other generated sources.
+Follow-up verification: 78 focused CLSI tests in five suites, CLSI types, script
+syntax, and the real browser course build/navigation check passed. The new
+bookkeeping regression failed before the mapper fix and passed afterward.
 
 Not covered by this smoke: publication of a new Overleaf edit back to GitHub,
 live branch deletion and group lifecycle, execution across all 15 branches,

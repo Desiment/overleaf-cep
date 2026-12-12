@@ -61,6 +61,20 @@ describe('snapshot SyncTeX mapping', () => {
     }
   })
 
+  it('ignores generated Memoize and XSIM bookkeeping but still maps supplied files', () => {
+    for (const custom of [false, true]) {
+      const inputs = ['/compile/main.tex', '/compile/build/main.mmz.log', './build/main.xsim', '/compile/tracked.xsim', '/compile/tracked.mmz.log']
+      const sources = ['main.tex', 'tracked.xsim', 'tracked.mmz.log']
+      const mapping = mapInputs(archive(inputs), sources, custom)
+      expect(mapping.unmapped).toBe(false)
+      expect(mapping.inputs.map(entry => entry.file)).toEqual(sources)
+      expect(fileForInput(mapping, '/compile/build/main.mmz.log')).toBeUndefined()
+      expect(fileForInput(mapping, './build/main.xsim')).toBeUndefined()
+      expect(mapInputs(archive([...inputs, '/compile/generated.tex']), sources, custom).unmapped).toBe(true)
+    }
+    expect(mapInputs(archive(['./main.xsim', '/compile/main.tex']), ['main.tex', 'a/main.xsim', 'b/main.xsim'], true).unmapped).toBe(true)
+  })
+
   it('persists and reloads the mapping alongside immutable artifacts', async ctx => {
     const bytes = gzipSync(archive(['/compile/main.tex']))
     const file = Path.join(ctx.dir, 'output.synctex.gz')

@@ -94,6 +94,15 @@ try {
   await dialog.locator('#build-scenario-name').fill(name)
   await dialog.locator('#build-scenario-script').fill(`set -eu
 chmod u+x scripts/tex-target.sh
+# LuaTeX 1.18 records PGF fading forms as duplicate page 1 entries in SyncTeX.
+# Disable preamble recording in this disposable snapshot only. Do not add a
+# newline: the editor's source line numbers must remain unchanged.
+python3 - "$1" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_bytes(b'\\\\synctex=0\\\\AtBeginDocument{\\\\synctex=1}' + p.read_bytes())
+PY
 just build "$1" --no-solutions -interaction=nonstopmode -halt-on-error -synctex=1
 base=$(basename "$1" .tex)
 cp "project/build/$base.pdf" "$3/output.pdf"
@@ -130,8 +139,31 @@ fi
   }
   assert.equal(result.status, 'success', 'See private github-course-build.json and compile output for details')
   assert.equal(result.snapshotBuild, true)
+  assert.deepEqual(result.warnings, [], 'Course build should have usable SyncTeX without bookkeeping warnings')
   await page.locator('div[data-page-number] canvas').first().waitFor({ timeout: 30000 })
   console.log('PASS: course custom scenario and rendered PDF')
+  const pdf = result.outputFiles.find(file => file.path === 'output.pdf')
+  assert.ok(pdf?.build)
+  const editorId = response.request().postDataJSON().editorId
+  assert.ok(editorId)
+  const common = { buildId: pdf.build, editorId, snapshotBuild: 'true' }
+  if (result.clsiServerId) common.clsiserverid = result.clsiServerId
+  const forwardParams = new URLSearchParams({ ...common, file: source, line: '30', column: '0' })
+  const forward = await context.request.get(`/project/${projectId}/sync/code?${forwardParams}`)
+  assert.equal(forward.status(), 200)
+  const positions = (await forward.json()).pdf
+  assert.ok(positions.length, 'Forward SyncTeX should locate the course source')
+  const position = positions[0]
+  const reverseParams = new URLSearchParams({
+    ...common, page: String(position.page),
+    h: String(position.h + Math.min(position.width / 2, 80)),
+    v: String(position.v - position.height / 2),
+  })
+  const reverse = await context.request.get(`/project/${projectId}/sync/pdf?${reverseParams}`)
+  assert.equal(reverse.status(), 200)
+  const code = (await reverse.json()).code
+  assert.ok(code.some(item => item.file === source && item.line > 0), 'Reverse SyncTeX must return the course source, not a PGF library')
+  console.log(`PASS: course forward/reverse SyncTeX; ${JSON.stringify(code)}`)
 } finally {
   await browser.close()
 }

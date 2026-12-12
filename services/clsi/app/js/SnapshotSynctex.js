@@ -55,10 +55,10 @@ export function mapInputs(text, resourcePaths, custom) {
         .map(dir => Path.posix.normalize(Path.posix.join(dir, input)))
         .filter(path => paths.has(path)))]
     }
-    // TeX records its generated .aux bookkeeping as an Input too. It is not
-    // an editor source and must not warn on every ordinary successful build.
-    // A real manifest file with this suffix still follows normal mapping.
-    if (!candidates.length && normalized.endsWith('.aux')) continue
+    // TeX, Memoize and XSIM record generated bookkeeping as Inputs too.
+    // These are not editor sources. Supplied manifest files still follow
+    // normal mapping, and unknown generated sources still warn.
+    if (!candidates.length && /\.(?:aux|mmz\.log|xsim)$/.test(normalized)) continue
     if (candidates.length === 1) inputs.push({ input, file: candidates[0] })
     else unmapped = true
   }
