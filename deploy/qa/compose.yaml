@@ -1,0 +1,106 @@
+name: overleaf-qa
+
+services:
+  web:
+    image: ${QA_APP_IMAGE:?Set QA_APP_IMAGE to the reviewed local image}
+    networks:
+      default:
+        aliases: [overleaf.test]
+    restart: "no"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8088:80"
+    mem_limit: 5g
+    cpus: 3
+    pids_limit: 768
+    stop_grace_period: 60s
+    volumes:
+      - ${QA_DATA_ROOT:?Set an absolute dedicated QA data directory}/overleaf:/var/lib/overleaf
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-access.sh:/etc/my_init.d/110_qa_docker_access.sh:ro
+      - ./scripts:/qa:ro
+    environment:
+      OVERLEAF_APP_NAME: Overleaf isolated QA
+      OVERLEAF_SITE_URL: ${QA_SITE_URL:-http://overleaf.test}
+      GITHUB_SYNC_ENABLED: ${GITHUB_SYNC_ENABLED:-false}
+      GITHUB_SYNC_CLIENT_ID: ${GITHUB_SYNC_CLIENT_ID:-}
+      GITHUB_SYNC_CLIENT_SECRET: ${GITHUB_SYNC_CLIENT_SECRET:-}
+      OVERLEAF_MONGO_URL: mongodb://mongo/sharelatex?replicaSet=overleaf
+      OVERLEAF_REDIS_HOST: redis
+      REDIS_HOST: redis
+      OVERLEAF_INVITE_TOKEN_SECRET: ${QA_INVITE_SECRET:?Generate a QA-only secret}
+      OVERLEAF_ENABLE_REGISTRATION_PAGE: "false"
+      ENABLE_SNAPSHOT_BUILDS: "true"
+      SANDBOXED_COMPILES: "true"
+      SANDBOXED_COMPILES_SIBLING_CONTAINERS: "true"
+      SANDBOXED_COMPILES_HOST_DIR_COMPILES: ${QA_DATA_ROOT}/overleaf/data/compiles
+      SANDBOXED_COMPILES_HOST_DIR_OUTPUT: ${QA_DATA_ROOT}/overleaf/data/output
+      TEX_LIVE_DOCKER_IMAGE: overleaf-qa-tex:2025.5
+      ALL_TEX_LIVE_DOCKER_IMAGES: overleaf-qa-tex:2025.5
+      TEXLIVE_IMAGE_USER: www-data
+      COMPILE_GROUP_DOCKER_CONFIGS: '{"standard":{"HostConfig.NanoCpus":1000000000,"HostConfig.PidsLimit":128}}'
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1/status]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  mongo:
+    image: mongo:8.0.40
+    restart: "no"
+    command: [--replSet, overleaf, --bind_ip_all, --wiredTigerCacheSizeGB, "0.5"]
+    mem_limit: 1g
+    cpus: 1
+    volumes:
+      - ${QA_DATA_ROOT}/mongo:/data/db
+      - ../../bin/shared/mongodb-init-replica-set.js:/docker-entrypoint-initdb.d/mongodb-init-replica-set.js:ro
+    environment:
+      MONGO_INITDB_DATABASE: sharelatex
+    extra_hosts:
+      - mongo:127.0.0.1
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "quit(db.hello().isWritablePrimary ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4
+    restart: "no"
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - ${QA_DATA_ROOT}/redis:/data
+
+  browser:
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    image: overleaf-qa-browser:1.66.0
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${QA_DATA_ROOT}/playwright-seccomp.json
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 256
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    volumes:
+      - ./scripts:/qa/scripts:ro
+      - ${QA_DATA_ROOT}/accounts.json:/qa/accounts.json:ro
+      - ${QA_DATA_ROOT}/artifacts:/artifacts
+    environment:
+      HOME: /tmp
+      QA_BASE_URL: http://overleaf.test
+    command: [node, /qa/scripts/browser-smoke.mjs]
