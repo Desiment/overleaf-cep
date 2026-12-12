@@ -397,6 +397,14 @@ describe('FileTypeManager', function () {
       ignore.should.equal(false)
     })
 
+    it('keeps split latexmk configuration files used by imported projects', ctx => {
+      for (const path of ['project/.latexmkrc.make', 'project/.latexmkrc.paths', 'project/.latexmkrc.memoize']) {
+        expect(ctx.FileTypeManager.shouldIgnore(path), path).toBe(false)
+      }
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/.latexmkrc.make')).toBe(true)
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.env')).toBe(true)
+    })
+
     it('should ignore __MACOSX', async function (ctx) {
       const ignore = ctx.FileTypeManager.shouldIgnore('path/__MACOSX')
       ignore.should.equal(true)
