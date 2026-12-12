@@ -13,6 +13,8 @@ const MODULE_PATH =
 describe('EditorHttpController', function () {
   afterEach(() => vi.unstubAllEnvs())
   beforeEach(async function (ctx) {
+    ctx.getHiddenEntityIds = vi.fn().mockResolvedValue(['hidden-id'])
+    vi.doMock('../../../../app/src/Features/Project/FileTreeVisibility.mjs', () => ({ getHiddenEntityIds: ctx.getHiddenEntityIds }))
     vi.stubEnv('GITHUB_SYNC_ENABLED', 'false')
     ctx.getWritePolicy = vi.fn().mockResolvedValue({ linked: true, protected: true })
     ctx.assertBranchWritable = vi.fn().mockResolvedValue()
@@ -292,6 +294,27 @@ describe('EditorHttpController', function () {
     }))
 
     ctx.EditorHttpController = (await import(MODULE_PATH)).default
+  })
+
+  describe('file-tree visibility', () => {
+    it('returns local hidden IDs with no caching or GitHub access', async ctx => {
+      ctx.req.params = { Project_id: ctx.project._id.toString() }
+      await ctx.EditorHttpController.fileTreeVisibility(ctx.req, ctx.res, ctx.next)
+      expect(ctx.getHiddenEntityIds).toHaveBeenCalledExactlyOnceWith(ctx.req.params.Project_id)
+      expect(ctx.res.json).toHaveBeenCalledWith({ hiddenEntityIds: ['hidden-id'] })
+      expect(ctx.res.header).toHaveBeenCalledWith('Cache-Control', 'no-store')
+      expect(ctx.getWritePolicy).not.toHaveBeenCalled()
+      expect(ctx.next.called).toBe(false)
+    })
+
+    it('propagates read failures rather than returning a partial policy', async ctx => {
+      ctx.req.params = { Project_id: ctx.project._id.toString() }
+      const error = new Error('rules unavailable')
+      ctx.getHiddenEntityIds.mockRejectedValue(error)
+      await ctx.EditorHttpController.fileTreeVisibility(ctx.req, ctx.res, ctx.next)
+      expect(ctx.next.calledWith(error)).toBe(true)
+      expect(ctx.res.json).not.toHaveBeenCalled()
+    })
   })
 
   describe('private GitHub write check', () => {

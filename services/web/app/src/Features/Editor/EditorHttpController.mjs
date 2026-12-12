@@ -17,6 +17,12 @@ import { z, zz, parseReq } from '../../infrastructure/Validation.mjs'
 const ProjectAccess = CollaboratorsGetter.ProjectAccess
 
 export default {
+  fileTreeVisibility: expressify(async (req, res) => {
+    const { params } = parseReq(req, z.object({ params: z.object({ Project_id: zz.objectId() }) }))
+    const { getHiddenEntityIds } = await import('../Project/FileTreeVisibility.mjs')
+    res.header('Cache-Control', 'no-store')
+    res.json({ hiddenEntityIds: await getHiddenEntityIds(params.Project_id) })
+  }),
   githubWriteAccess: expressify(async (req, res) => {
     const { params } = parseReq(req, z.object({ params: z.object({ Project_id: zz.objectId() }) }))
     const { assertBranchWritable } = await import('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs')

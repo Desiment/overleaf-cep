@@ -1,5 +1,9 @@
 # GitHub Sync and `.gitignore`
 
+The subsequent [file-tree visibility increment](FILE-TREE-VISIBILITY.md) reuses
+this matcher to hide and reveal local files. It does not change the Sync rules
+below, including publication of already tracked files.
+
 ## File rules
 
 - The default archive filter retains root and nested `.gitignore` files, and

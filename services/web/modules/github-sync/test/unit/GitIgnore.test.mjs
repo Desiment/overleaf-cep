@@ -5,6 +5,12 @@ import path from 'node:path'
 import { createGitIgnore } from '../../app/src/GitIgnore.mjs'
 
 describe('Git ignore rules', () => {
+  it('distinguishes directories from files without changing file matching', async () => {
+    const ignores = await createGitIgnore(['.gitignore'], async () => 'build/\n')
+    expect(ignores('build')).toBe(false)
+    expect(ignores('build', true)).toBe(true)
+    expect(ignores('build/main.tex')).toBe(true)
+  })
   it('matches Git for nested rules, negations, directory exclusions, escaping and case', async () => {
     const rules = {
       '.gitignore': '*.aux\n/build/\ncache/\n!cache/keep.tex\n*.tmp\n/only-root.tex\n\\#draft\n\\!draft\nspace\\ \n*.LOG\n',

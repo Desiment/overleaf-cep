@@ -27,6 +27,7 @@ import { FileTreeEntity } from '../../../../../types/file-tree-entity'
 import { isMac } from '@/shared/utils/os'
 import useEventListener from '@/shared/hooks/use-event-listener'
 import useIsNetworkStalled from '@/features/ide-react/hooks/use-is-network-stalled'
+import { useFileTreeVisibility } from './file-tree-visibility'
 
 const FileTreeSelectableContext = createContext<
   | {
@@ -142,7 +143,8 @@ export const FileTreeSelectableProvider: FC<
 
   const [isRootFolderSelected, setIsRootFolderSelected] = useState(false)
 
-  const [selectedEntityIds, dispatch] = useReducer(
+  const { hiddenIds } = useFileTreeVisibility()
+  const [storedSelectedEntityIds, dispatch] = useReducer(
     fileTreeReadOnly
       ? fileTreeSelectableReadOnlyReducer
       : fileTreeSelectableReadWriteReducer,
@@ -161,6 +163,12 @@ export const FileTreeSelectableProvider: FC<
     }
   )
 
+  // Keep the underlying tree and open documents intact, but never offer an
+  // invisible selection to rename/delete/drag actions.
+  const selectedEntityIds = useMemo(() => new Set(
+    [...storedSelectedEntityIds].filter(id => !hiddenIds.has(id))
+  ), [storedSelectedEntityIds, hiddenIds])
+
   const [selectedEntityParentIds, setSelectedEntityParentIds] = useState<
     Set<string>
   >(new Set())
@@ -177,24 +185,30 @@ export const FileTreeSelectableProvider: FC<
     setSelectedEntityParentIds(ids)
   }, [fileTreeData, selectedEntityIds])
 
-  // calls `onSelect` on entities selection
-  const previousSelectedEntityIds = usePreviousValue(selectedEntityIds)
+  // Notify the editor about actual selection changes, not visibility changes:
+  // hiding an already-open document must not replace it with an empty pane.
+  const previousSelectedEntityIds = usePreviousValue(storedSelectedEntityIds)
   useEffect(() => {
-    if (_.isEqual(selectedEntityIds, previousSelectedEntityIds)) {
+    if (_.isEqual(storedSelectedEntityIds, previousSelectedEntityIds)) {
       return
     }
-    const _selectedEntities = Array.from(selectedEntityIds)
+    const _selectedEntities = Array.from(storedSelectedEntityIds)
       .map(id => findInTree(fileTreeData, id))
       .filter(entity => entity !== null)
     onSelect(_selectedEntities)
-    setSelectedEntities(_selectedEntities)
   }, [
     fileTreeData,
-    selectedEntityIds,
+    storedSelectedEntityIds,
     previousSelectedEntityIds,
     onSelect,
-    setSelectedEntities,
   ])
+
+  // Tree actions use only the visible subset, independently of the open editor.
+  useEffect(() => {
+    setSelectedEntities(Array.from(selectedEntityIds)
+      .map(id => findInTree(fileTreeData, id))
+      .filter(entity => entity !== null))
+  }, [fileTreeData, selectedEntityIds, setSelectedEntities])
 
   // Synchronize the file tree when openFileWithId or openDocWithId is called on the editor
   // manager context from elsewhere. If the file tree does change, it will
@@ -223,13 +237,24 @@ export const FileTreeSelectableProvider: FC<
 
   const selectOrMultiSelectEntity = useCallback(
     (id: any, isMultiSelect: any) => {
+      // An explicit tree action starts from the visible selection, not from an
+      // open document that has since been hidden. Visibility changes alone must
+      // still leave that document open.
+      if (isMultiSelect && !fileTreeReadOnly) {
+        const next = fileTreeSelectableReadWriteReducer(selectedEntityIds, {
+          type: ACTION_TYPES.MULTI_SELECT,
+          id,
+        })
+        select([...next])
+        return
+      }
       const actionType = isMultiSelect
         ? ACTION_TYPES.MULTI_SELECT
         : ACTION_TYPES.SELECT
 
       dispatch({ type: actionType, id })
     },
-    []
+    [selectedEntityIds, fileTreeReadOnly, select]
   )
 
   // TODO: wrap in useMemo
@@ -251,6 +276,7 @@ export const FileTreeSelectableProvider: FC<
 }
 
 export function useSelectableEntity(id: string, type: string) {
+  const { hiddenIds } = useFileTreeVisibility()
   const { view, setView } = useLayoutContext()
   const { setContextMenuCoords } = useFileTreeMainContext()
   const { fileTreeData } = useFileTreeData()
@@ -271,11 +297,12 @@ export function useSelectableEntity(id: string, type: string) {
 
   const buildSelectedRange = useCallback(
     (id: string) => {
+      if (!selectedEntityIds.size) return [id]
       const selected = []
 
       let started = false
 
-      for (const itemId of sortedItems(fileTreeData)) {
+      for (const itemId of sortedItems(fileTreeData, hiddenIds)) {
         if (itemId === id) {
           selected.push(itemId)
           if (started) {
@@ -298,7 +325,7 @@ export function useSelectableEntity(id: string, type: string) {
 
       return selected
     },
-    [fileTreeData, selectedEntityIds]
+    [fileTreeData, selectedEntityIds, hiddenIds]
   )
 
   const chooseView = useCallback(() => {
@@ -436,18 +463,19 @@ export function useFileTreeSelectable() {
 const alphabetical = (a: FileTreeEntity, b: FileTreeEntity) =>
   fileCollator.compare(a.name, b.name)
 
-function* sortedItems(folder: Folder): Generator<string> {
+function* sortedItems(folder: Folder, hiddenIds: Set<string>): Generator<string> {
+  if (hiddenIds.has(folder._id)) return
   yield folder._id
 
   const folders = [...folder.folders].sort(alphabetical)
   for (const subfolder of folders) {
-    for (const id of sortedItems(subfolder)) {
+    for (const id of sortedItems(subfolder, hiddenIds)) {
       yield id
     }
   }
 
   const files = [...folder.docs, ...folder.fileRefs].sort(alphabetical)
   for (const file of files) {
-    yield file._id
+    if (!hiddenIds.has(file._id)) yield file._id
   }
 }

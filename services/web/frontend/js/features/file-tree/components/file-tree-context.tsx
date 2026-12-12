@@ -3,6 +3,7 @@ import { FileTreeActionableProvider } from '../contexts/file-tree-actionable'
 import { FileTreeSelectableProvider } from '../contexts/file-tree-selectable'
 import { FileTreeDraggableProvider } from '../contexts/file-tree-draggable'
 import { FC } from 'react'
+import { FileTreeVisibilityProvider } from '../contexts/file-tree-visibility'
 
 // renders all the contexts needed for the file tree:
 // FileTreeMain: generic store
@@ -31,13 +32,15 @@ const FileTreeContext: FC<
       setRefProviderEnabled={setRefProviderEnabled}
       setStartedFreeTrial={setStartedFreeTrial}
     >
-      <FileTreeSelectableProvider onSelect={onSelect}>
-        <FileTreeActionableProvider>
-          <FileTreeDraggableProvider fileTreeContainer={fileTreeContainer}>
-            {children}
-          </FileTreeDraggableProvider>
-        </FileTreeActionableProvider>
-      </FileTreeSelectableProvider>
+      <FileTreeVisibilityProvider>
+        <FileTreeSelectableProvider onSelect={onSelect}>
+          <FileTreeActionableProvider>
+            <FileTreeDraggableProvider fileTreeContainer={fileTreeContainer}>
+              {children}
+            </FileTreeDraggableProvider>
+          </FileTreeActionableProvider>
+        </FileTreeSelectableProvider>
+      </FileTreeVisibilityProvider>
     </FileTreeMainProvider>
   )
 }

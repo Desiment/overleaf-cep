@@ -1,4 +1,7 @@
 {
+  "file_tree_show_ignored": "Show hidden files",
+  "file_tree_hide_ignored": "Hide ignored files",
+  "file_tree_ignore_unavailable": "Ignore rules could not be loaded. All files are shown; the tree will retry automatically.",
   "github_unlink_selection_description": "Choose exactly one branch already stored in Overleaf to keep as a standalone project. No GitHub access or Sync is needed. The GitHub repository and branches are unchanged. Other Overleaf branch representations will be deleted after confirmation.",
   "github_unlink_keep_branch": "Branch to keep",
   "github_unlink_choose_branch": "Choose a branch…",

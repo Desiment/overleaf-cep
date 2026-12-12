@@ -7,6 +7,7 @@ import { Folder } from '../../../../../types/folder'
 import { Doc } from '../../../../../types/doc'
 import { FileRef } from '../../../../../types/file-ref'
 import { ConnectDropTarget } from 'react-dnd'
+import { useFileTreeVisibility } from '../contexts/file-tree-visibility'
 
 type ExtendedFileRef = FileRef & { isFile: true }
 
@@ -27,8 +28,9 @@ function FileTreeFolderList({
   children?: React.ReactNode
   dataTestId?: string
 }) {
-  files = files.map(file => ({ ...file, isFile: true }))
-  const docsAndFiles: (Doc | ExtendedFileRef)[] = [...docs, ...files]
+  const { hiddenIds } = useFileTreeVisibility()
+  files = files.filter(file => !hiddenIds.has(file._id)).map(file => ({ ...file, isFile: true }))
+  const docsAndFiles: (Doc | ExtendedFileRef)[] = [...docs.filter(doc => !hiddenIds.has(doc._id)), ...files]
 
   return (
     <ul
@@ -42,7 +44,7 @@ function FileTreeFolderList({
       data-testid={dataTestId}
     >
       <div className="file-tree-folder-list-inner">
-        {folders.sort(compareFunction).map(folder => {
+        {folders.filter(folder => !hiddenIds.has(folder._id)).sort(compareFunction).map(folder => {
           return (
             <FileTreeFolder
               key={folder._id}

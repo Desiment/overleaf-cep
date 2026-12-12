@@ -22,6 +22,11 @@ const rateLimiters = {
 
 export default {
   apply(webRouter, privateApiRouter) {
+    webRouter.get(
+      '/project/:Project_id/file-tree/visibility',
+      AuthorizationMiddleware.ensureUserCanReadProject,
+      EditorHttpController.fileTreeVisibility
+    )
     privateApiRouter.get(
       '/project/:Project_id/github-write-access',
       AuthenticationController.requirePrivateApiAuth(),

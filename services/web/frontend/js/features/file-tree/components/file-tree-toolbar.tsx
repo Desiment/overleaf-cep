@@ -3,6 +3,7 @@ import MaterialIcon from '@/shared/components/material-icon'
 import React from 'react'
 import useCollapsibleFileTree from '@/features/file-tree/hooks/use-collapsible-file-tree'
 import FileTreeActionButtons from './file-tree-action-buttons'
+import FileTreeVisibilityToggle from './file-tree-visibility-toggle'
 
 function FileTreeToolbar() {
   const { t } = useTranslation()
@@ -24,6 +25,7 @@ function FileTreeToolbar() {
         />
         <h4>{t('file_tree')}</h4>
       </button>
+      {fileTreeExpanded && <FileTreeVisibilityToggle />}
       <FileTreeActionButtons fileTreeExpanded={fileTreeExpanded} />
     </div>
   )
