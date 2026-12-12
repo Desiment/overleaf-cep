@@ -29,6 +29,11 @@ Removing a dependency or revoking GitHub access does not erase historical copies
   `linkedFileData.provider = 'github_submodule'`, repository, commit and original
   path. The existing linked-file viewer supplies text/binary previews, link icon
   and download. The header links to the pinned source; per-file Refresh is hidden.
+- The shared `overleaf-editor-core` history schema also accepts this provider
+  and preserves its pinned commit, repository, paths and import timestamp.
+  Real VPS import exposed this missing integration: document-updater rejected
+  the metadata with HTTP 400, surfaced by web as HTTP 500. Schema regression
+  tests cover the same metadata with and without the timestamp.
 - Dependency files cannot be edited, uploaded over, restored over, deleted,
   renamed or moved through the editor. The server also protects ancestor folder
   operations and move destinations. A request's `source` value does not bypass

@@ -95,6 +95,16 @@ const rawStringFileData = z.strictObject({
 // the per-provider _sanitizeData implementations in web). importedAt is
 // always written on create/refresh but may be absent on very old documents.
 const rawLinkedFileData = z.discriminatedUnion('provider', [
+  // Pinned dependency files are written by web's GitHub Sync importer and
+  // carry this metadata through document-updater and project history.
+  z.strictObject({
+    provider: z.literal('github_submodule'),
+    repo: z.string(),
+    commit: z.string().regex(/^[0-9a-f]{40}$/),
+    path: z.string(),
+    submodulePath: z.string(),
+    importedAt: z.iso.datetime().optional(),
+  }),
   z.strictObject({
     provider: z.literal('url'),
     url: z.string(),

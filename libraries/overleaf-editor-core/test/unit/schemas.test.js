@@ -64,6 +64,34 @@ describe('schemas', function () {
   })
 
   describe('rawLinkedFileData', function () {
+    it('preserves pinned GitHub submodule metadata through history validation', function () {
+      const metadata = {
+        provider: 'github_submodule',
+        repo: 'owner/latex-package',
+        commit: 'a'.repeat(40),
+        path: 'styles/package.sty',
+        submodulePath: 'src/configuration/package',
+      }
+      for (const data of [
+        metadata,
+        { ...metadata, importedAt: '2026-12-12T00:00:00.000Z' },
+      ]) {
+        expect(rawLinkedFileData.parse(data)).to.deep.equal(data)
+        expect(rawFileMetadata.parse(data)).to.deep.equal(data)
+      }
+    })
+
+    it('requires a pinned commit in GitHub submodule metadata', function () {
+      const result = rawLinkedFileData.safeParse({
+        provider: 'github_submodule',
+        repo: 'owner/latex-package',
+        commit: 'main',
+        path: 'package.sty',
+        submodulePath: 'src/configuration/package',
+      })
+      expect(result.success).to.equal(false)
+    })
+
     it('rejects an empty object', function () {
       const result = rawLinkedFileData.safeParse({})
       expect(result.success).to.equal(false)
