@@ -50,6 +50,17 @@ describe('snapshot SyncTeX mapping', () => {
     expect(mapInputs(text, ['main.tex', 'later.tex'], false).inputs).toHaveLength(2)
   })
 
+  it('ignores generated auxiliary bookkeeping recorded by real TeX, without hiding unmapped sources', () => {
+    for (const custom of [false, true]) {
+      const inputs = ['/compile/./main.tex', '/compile/./output.aux', './output.aux', '/compile/tracked.aux']
+      const mapping = mapInputs(archive(inputs), ['main.tex', 'tracked.aux'], custom)
+      expect(mapping.unmapped).toBe(false)
+      expect(mapping.inputs.map(entry => entry.file)).toEqual(['main.tex', 'tracked.aux'])
+      expect(fileForInput(mapping, '/compile/output.aux')).toBeUndefined()
+      expect(mapInputs(archive([...inputs, '/compile/generated.tex']), ['main.tex', 'tracked.aux'], custom).unmapped).toBe(true)
+    }
+  })
+
   it('persists and reloads the mapping alongside immutable artifacts', async ctx => {
     const bytes = gzipSync(archive(['/compile/main.tex']))
     const file = Path.join(ctx.dir, 'output.synctex.gz')

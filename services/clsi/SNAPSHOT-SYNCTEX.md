@@ -21,6 +21,11 @@ paths, including pinned dependencies. TeX distribution files outside that root
 are not project documents. Generated files absent from the source snapshot cannot
 be navigation targets.
 
+TeX's generated `.aux` bookkeeping is also listed as SyncTeX input. When absent
+from the manifest, it is ignored without a warning rather than reporting every
+normal build as partially unmapped. Manifest files ending in `.aux` still follow
+normal mapping; other unmapped generated sources still produce a warning.
+
 A custom script may change directory. A relative input can be mapped only when
 the possible source directories agree on one manifest file. Duplicate basenames
 are not resolved by preference or by the current editor's root file. Ambiguous
