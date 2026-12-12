@@ -1105,6 +1105,7 @@ const _ProjectController = {
         bodyClasses: ['editor'],
         project_id: project._id,
         projectName: project.name,
+        enableSnapshotBuilds: Settings.enableSnapshotBuilds === true,
         canUseClsiCache:
           Features.hasFeature('saas') &&
           ownerFeatures?.compileGroup === 'priority',

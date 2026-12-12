@@ -61,6 +61,15 @@ export const ProjectSchema = new Schema(
     version: { type: Number }, // incremented for every change in the project structure (folders and filenames)
     publicAccesLevel: { type: String, default: 'private' },
     compiler: { type: String, default: settings.defaultLatexCompiler },
+    // Definitions and per-user choices follow the logical project's authority.
+    buildSettings: {
+      type: new Schema({
+        version: Number,
+        scenarios: [new Schema({ id: String, name: String, script: String, outputdir: String, auxdir: String }, { _id: false })],
+      }, { _id: false }),
+      default: undefined,
+    },
+    buildSelections: { type: Map, of: String, default: undefined },
     spellCheckLanguage: { type: String, default: 'en' },
     deletedByExternalDataSource: { type: Boolean, default: false },
     description: { type: String, default: '' },

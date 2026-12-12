@@ -51,6 +51,7 @@ async function duplicate(
     originalProjectId,
     {
       compiler: true,
+      buildSettings: true,
       imageName: true,
       rootFolder: true,
       rootDoc_id: true,
@@ -121,6 +122,9 @@ async function duplicate(
     attributes.overleaf = { history: { id: newHistoryId } }
   }
   attributes.imageName = originalProject.imageName
+  if (originalProject.buildSettings) {
+    attributes.buildSettings = _.cloneDeep(originalProject.buildSettings)
+  }
   if (originalProject.readOnlyDependencyPaths) {
     attributes.readOnlyDependencyPaths = [...originalProject.readOnlyDependencyPaths]
   }

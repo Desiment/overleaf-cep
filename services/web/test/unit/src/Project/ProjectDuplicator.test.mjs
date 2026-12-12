@@ -327,6 +327,16 @@ describe('ProjectDuplicator', function () {
     })
   })
 
+  it('copies shared build definitions but not other users selections', async ctx => {
+    ctx.project.buildSettings = { version: 2, scenarios: [{ id: 'standard', name: 'latexmk', outputdir: 'pdf', auxdir: 'aux' }] }
+    ctx.project.buildSelections = { [String(ctx.owner._id)]: 'standard' }
+    await ctx.ProjectDuplicator.promises.duplicate(ctx.owner, ctx.project._id, 'Copy')
+    const attributes = ctx.ProjectCreationHandler.promises.createBlankProject.firstCall.args[2]
+    expect(attributes.buildSettings).toEqual(ctx.project.buildSettings)
+    expect(attributes.buildSettings).not.toBe(ctx.project.buildSettings)
+    expect(attributes.buildSelections).toBeUndefined()
+  })
+
   describe('when the copy succeeds', function () {
     beforeEach(async function (ctx) {
       ctx.newProjectName = 'New project name'

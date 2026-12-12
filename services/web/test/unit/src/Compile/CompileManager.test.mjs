@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import sinon from 'sinon'
+import assert from 'node:assert/strict'
 import _ from 'lodash'
 
 const MODULE_PATH = '../../../../app/src/Features/Compile/CompileManager.mjs'
 
 describe('CompileManager', function () {
   beforeEach(async function (ctx) {
+    ctx.BuildScenarioManager = { assertEnabled: sinon.stub(), resolveBuild: sinon.stub().resolves({ script: 'make "$1"', rootFile: 'main.tex', outputdir: '.', auxdir: '.' }) }
+    vi.doMock('../../../../app/src/Features/Compile/BuildScenarioManager.mjs', () => ctx.BuildScenarioManager)
     ctx.rateLimiter = {
       consume: sinon.stub().resolves(),
     }
@@ -154,6 +157,40 @@ describe('CompileManager', function () {
         outputFiles: (ctx.outputFiles = []),
         clsiServerId: (ctx.output = 'mock output'),
       })
+    })
+
+    it('resolves the saved user scenario before dropping the user compile identity and clears legacy modes', async ctx => {
+      ctx.settings.disablePerUserCompiles = true
+      await ctx.CompileManager.promises.compile(ctx.project_id, ctx.user_id, {
+        rootResourcePath: 'chapter.tex', useBuildScenario: true,
+        draft: true, png2pdf: true, check: 'silent', checkpointing: true,
+        compileFromClsiCache: true, populateClsiCache: true,
+      })
+      sinon.assert.calledWith(ctx.BuildScenarioManager.resolveBuild, ctx.project_id, ctx.user_id, 'main.tex')
+      const args = ctx.ClsiManager.promises.sendRequest.firstCall.args
+      expect(args[2]).to.equal(undefined)
+      expect(args[3].rootResourcePath).to.equal('chapter.tex')
+      expect(args[3].build.script).to.equal('make "$1"')
+      for (const key of ['useBuildScenario', 'draft', 'png2pdf', 'check', 'checkpointing', 'compileFromClsiCache', 'populateClsiCache']) {
+        expect(args[3]).not.to.have.property(key)
+      }
+    })
+
+    it('does not fall back to a legacy build when saved scenario resolution fails', async ctx => {
+      ctx.BuildScenarioManager.resolveBuild.rejects(new Error('selected scenario removed'))
+      await assert.rejects(ctx.CompileManager.promises.compile(ctx.project_id, ctx.user_id, {
+        rootResourcePath: 'chapter.tex', useBuildScenario: true,
+      }), /selected scenario removed/)
+      sinon.assert.notCalled(ctx.ClsiManager.promises.sendRequest)
+    })
+
+    it('rejects explicit scenario intent when the rollout gate is closed', async ctx => {
+      ctx.BuildScenarioManager.assertEnabled.throws(new Error('not enabled'))
+      await assert.rejects(ctx.CompileManager.promises.compile(ctx.project_id, ctx.user_id, {
+        rootResourcePath: 'chapter.tex', useBuildScenario: true,
+      }), /not enabled/)
+      sinon.assert.notCalled(ctx.BuildScenarioManager.resolveBuild)
+      sinon.assert.notCalled(ctx.ClsiManager.promises.sendRequest)
     })
 
     it('forwards snapshot warnings without changing successful output delivery', async ctx => {

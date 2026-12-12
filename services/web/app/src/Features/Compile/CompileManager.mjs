@@ -5,6 +5,7 @@ import ProjectGetter from '../Project/ProjectGetter.mjs'
 import ProjectRootDocManager from '../Project/ProjectRootDocManager.mjs'
 import UserGetter from '../User/UserGetter.mjs'
 import ClsiManager from './ClsiManager.mjs'
+import * as BuildScenarioManager from './BuildScenarioManager.mjs'
 import Metrics from '@overleaf/metrics'
 import { RateLimiter } from '../../infrastructure/RateLimiter.mjs'
 import { callbackify, callbackifyMultiResult } from '@overleaf/promise-utils'
@@ -97,6 +98,21 @@ async function compile(projectId, userId, options = {}) {
     return { message: 'autocompile-backoff', outputFiles: [] }
   }
 
+  if (options.useBuildScenario) {
+    // Resolve the project's root independently from the file being compiled.
+    // Do this before dropping userId for deployments with shared compile slots.
+    BuildScenarioManager.assertEnabled()
+    const root = await ProjectRootDocManager.promises.ensureRootDocumentIsValid(projectId)
+    if (!root) return { status: 'validation-problems', validationProblems: { mainFile: 'no main file specified' }, outputFiles: [] }
+    options.build = await BuildScenarioManager.resolveBuild(
+      projectId, userId, root.rootResourcePath.replace(/^\//, '')
+    )
+    delete options.useBuildScenario
+    // These legacy modes are not supported by isolated scenarios.
+    for (const key of ['draft', 'png2pdf', 'check', 'checkpointing', 'enableCheckpoint', 'populateClsiCache', 'compileFromClsiCache']) {
+      delete options[key]
+    }
+  }
   // only pass userId down to clsi if this is a per-user compile
   const compileAsUser = Settings.disablePerUserCompiles ? undefined : userId
   const {

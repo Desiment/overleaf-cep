@@ -27,6 +27,7 @@ import TutorialController from './Features/Tutorial/TutorialController.mjs'
 import DocumentController from './Features/Documents/DocumentController.mjs'
 import CompileManager from './Features/Compile/CompileManager.mjs'
 import CompileController from './Features/Compile/CompileController.mjs'
+import BuildScenarioController from './Features/Compile/BuildScenarioController.mjs'
 import HealthCheckController from './Features/HealthCheck/HealthCheckController.mjs'
 import ProjectDownloadsController from './Features/Downloads/ProjectDownloadsController.mjs'
 import FileStoreController from './Features/FileStore/FileStoreController.mjs'
@@ -625,6 +626,22 @@ async function initialize(webRouter, privateApiRouter, publicApiRouter) {
     ProjectController.updateProjectAdminSettings
   )
 
+  webRouter.get(
+    '/project/:Project_id/build-scenarios',
+    AuthorizationMiddleware.ensureUserCanReadProject,
+    BuildScenarioController.get
+  )
+  webRouter.put(
+    '/project/:Project_id/build-scenarios',
+    AuthorizationMiddleware.ensureUserCanWriteProjectContent,
+    BuildScenarioController.save
+  )
+  webRouter.post(
+    '/project/:Project_id/build-scenarios/selection',
+    AuthenticationController.requireLogin(),
+    AuthorizationMiddleware.ensureUserCanReadProject,
+    BuildScenarioController.select
+  )
   webRouter.post(
     '/project/:Project_id/compile',
     RateLimiterMiddleware.rateLimit(rateLimiters.compileProjectHttp, {

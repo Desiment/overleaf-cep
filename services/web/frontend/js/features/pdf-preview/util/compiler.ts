@@ -137,6 +137,7 @@ export default class DocumentCompiler {
       const { rootDocId, rootResourcePath } = this.getRootDocInfo()
 
       const body = {
+        ...(getMeta('ol-enableSnapshotBuilds') ? { useBuildScenario: true } : {}),
         rootDoc_id: rootDocId,
         rootResourcePath,
         draft: options.draft,

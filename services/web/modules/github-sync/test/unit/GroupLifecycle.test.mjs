@@ -17,6 +17,8 @@ describe('GitHub whole-group lifecycle', () => {
     ctx.group = { _id: new ObjectId(ctx.groupId), rootProjectId: new ObjectId(ctx.rootId), importUserId: new ObjectId(ctx.ownerId), repoFullName: 'owner/paper' }
     ctx.manifest = { groupId: ctx.groupId, rootProjectId: ctx.rootId, projectIds: [ctx.rootId, ctx.childId] }
     ctx.root = { _id: new ObjectId(ctx.rootId), owner_ref: new ObjectId(ctx.ownerId), name: 'Paper', collaberator_refs: [new ObjectId()], tokens: { readOnly: 'root-read' }, overleaf: { history: { id: 'root-history' } } }
+    ctx.root.buildSettings = { version: 3, scenarios: [{ id: 'standard', name: 'latexmk', outputdir: 'pdf', auxdir: 'aux' }] }
+    ctx.root.buildSelections = { [ctx.ownerId]: 'standard' }
     ctx.child = { _id: new ObjectId(ctx.childId), owner_ref: new ObjectId(), githubSyncRootProjectId: new ObjectId(ctx.rootId), name: 'Paper', tokens: { readOnly: 'child-read' }, overleaf: { history: { id: 'child-history' } } }
     ctx.projects = new Map([[ctx.rootId, ctx.root], [ctx.childId, ctx.child]])
     ctx.states = [
@@ -137,6 +139,8 @@ describe('GitHub whole-group lifecycle', () => {
     expect(ctx.projects.get(ctx.childId)).toBe(ctx.child)
     expect(ctx.projects.get(ctx.rootId).overleaf.history.id).toBe('root-history')
     expect(ctx.projects.get(ctx.childId).overleaf.history.id).toBe('child-history')
+    expect(ctx.projects.get(ctx.rootId).buildSettings).toEqual(ctx.root.buildSettings)
+    expect(ctx.projects.get(ctx.rootId).buildSelections).toEqual(ctx.root.buildSelections)
     expect(String(ctx.child.githubSyncRootProjectId)).toBe(ctx.rootId)
     expect(ctx.child.tokens.readOnly).toBe('child-read')
     expect(ctx.deleted.size).toBe(0)
@@ -281,6 +285,8 @@ describe('GitHub whole-group lifecycle', () => {
     expect(String(ctx.child.owner_ref)).toBe(ctx.ownerId)
     expect(ctx.child.collaberator_refs).toEqual(ctx.root.collaberator_refs)
     expect(ctx.child.archived).toEqual(ctx.root.archived)
+    expect(ctx.child.buildSettings).toEqual(ctx.root.buildSettings)
+    expect(ctx.child.buildSelections).toEqual(ctx.root.buildSelections)
     expect(ctx.child.trashed).toEqual(ctx.root.trashed)
     expect(ctx.child.tokens).toEqual(ctx.root.tokens)
     expect(ctx.child.githubSyncRootProjectId).toBeUndefined()
@@ -343,6 +349,8 @@ describe('GitHub whole-group lifecycle', () => {
     const history = ctx.child.overleaf
     const members = [...ctx.manifest.projectIds, thirdId]
     expect(await ctx.lifecycle.unlinkGroup(ctx.rootId, ctx.groupId, ctx.ownerId, ctx.childId, members, {})).toEqual({ projectId: ctx.childId })
+    expect(ctx.child.buildSettings).toEqual(ctx.root.buildSettings)
+    expect(ctx.child.buildSelections).toEqual(ctx.root.buildSelections)
     expect(ctx.events).toEqual([['delete', thirdId], ['delete', ctx.rootId]])
     expect(ctx.projects.size).toBe(1)
     expect(ctx.child.overleaf).toBe(history)

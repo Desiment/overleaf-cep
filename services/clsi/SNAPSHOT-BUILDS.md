@@ -1,9 +1,10 @@
 # Configurable builds: execution and backend integration
 
-These are the first two local increments for the configurable-build requirements
-in `REQUIREMENTS_SIMPLIFIED.md`: isolated execution and gated backend integration.
-The CLSI compile HTTP endpoint can now invoke the runner, but the web UI does not
-select it yet. Requests without `compile.options.build` retain the legacy path.
+These are the first three local increments for the configurable-build requirements
+in `REQUIREMENTS_SIMPLIFIED.md`: isolated execution, gated backend integration,
+and [shared scenario settings/UI](../web/app/src/Features/Compile/BUILD-SCENARIOS.md).
+The gated web editor resolves the selected persisted scenario and invokes the CLSI
+runner. Requests without `compile.options.build` retain the legacy CLSI path.
 The new mode is disabled by default and has not been deployed.
 
 ## Backend request contract
@@ -184,18 +185,17 @@ work. This API has no durable job-resumption guarantee.
 
 ## What remains before enabling the feature
 
-1. Add shared scenario/settings persistence with editor-only modification,
-   per-user project selection and the Compile context menu.
-2. Connect scenario selection to the PDF/log UI, missing-SyncTeX warning display
+1. Complete missing-SyncTeX warning display in the PDF/log UI
    and source↔PDF path mapping. `/compile` is an explicit
    mapping anchor, not yet a completed navigation integration.
-3. Verify a build image supplies shell, `make`, `just` and the required LaTeX
+2. Verify a build image supplies shell, `make`, `just` and the required LaTeX
    tools, and supports this runner without relying on its old entrypoint.
-4. Add real-container tests for isolation, limits, cancellation, permissions,
+3. Add real-container tests for isolation, limits, cancellation, permissions,
    artifact delivery and TeX/SyncTeX behavior. Current Docker tests use mocks;
    they validate requested options and lifecycle, not kernel isolation.
 
-No requirements checkbox is marked complete by these backend increments. No build
+Only scenario persistence and selection are marked locally complete after the UI
+increment; full build delivery/navigation and isolation QA remain partial. No build
 image, infrastructure, production configuration or example teaching repo was
 changed. No Docker daemon was invoked by the new unit tests.
 

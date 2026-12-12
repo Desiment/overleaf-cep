@@ -2,6 +2,7 @@ import { pipeline } from 'node:stream/promises'
 import Metrics from '@overleaf/metrics'
 import ProjectGetter from '../Project/ProjectGetter.mjs'
 import CompileManager from './CompileManager.mjs'
+import { BuildScenarioError } from './BuildScenarioError.mjs'
 import ClsiManager from './ClsiManager.mjs'
 import logger from '@overleaf/logger'
 import Settings from '@overleaf/settings'
@@ -163,6 +164,7 @@ const compileSchema = z.object({
     enable_pdf_caching: z.string().optional(),
   }),
   body: z.strictObject({
+    useBuildScenario: z.boolean().optional(),
     stopOnFirstError: z.boolean().optional(),
     editorId: z.uuid().optional(),
     rootResourcePath: zz.filepath().optional(),
@@ -428,6 +430,7 @@ const _CompileController = {
       editorId: body.editorId,
       rootResourcePath: body.rootResourcePath,
     }
+    if (body.useBuildScenario === true) options.useBuildScenario = true
 
     if (body.rootDoc_id) {
       options.rootDoc_id = body.rootDoc_id
@@ -1116,7 +1119,13 @@ function canTryClsiCacheFallback(req, res, editorId, file, action, err) {
 
 const CompileController = {
   COMPILE_TIMEOUT_MS,
-  compile: expressify(_CompileController.compile),
+  compile: expressify(async (req, res) => {
+    try { return await _CompileController.compile(req, res) }
+    catch (error) {
+      if (!(error instanceof BuildScenarioError)) throw error
+      return res.status(error.status).json({ message: error.message })
+    }
+  }),
   stopCompile: expressify(_CompileController.stopCompile),
   compileSubmission: expressify(_CompileController.compileSubmission),
   downloadPdf: expressify(_CompileController.downloadPdf), //
