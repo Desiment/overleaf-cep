@@ -636,6 +636,11 @@
             "args": []
         },
         {
+            "name": "setpgid",
+            "action": "SCMP_ACT_ALLOW",
+            "args": []
+        },
+        {
             "name": "setgroups",
             "action": "SCMP_ACT_ALLOW",
             "args": []

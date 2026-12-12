@@ -147,6 +147,11 @@ resource override keys in `BuildSandbox.js`; other overrides fail closed rather
 than weakening isolation. A positive memory limit and non-root image user are
 required. The admin-supplied image and profiles remain trusted configuration.
 
+Real-container QA found that the bundled seccomp profile must allow `setpgid`
+for Docker's init process. This process-group syscall is now allowed; network
+and namespace-administration syscalls remain denied. No capabilities or network
+access are added, and custom administrator profiles are not rewritten.
+
 Each build creates a new container. Network access is disabled both via
 `NetworkDisabled` and `NetworkMode: none`; capabilities are dropped and
 `no-new-privileges` is set. Its root filesystem is read-only, with a bounded
