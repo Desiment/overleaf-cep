@@ -6885,6 +6885,8 @@ __metadata:
     "@vitest/coverage-istanbul": "npm:^4.0.17"
     "@vitest/eslint-plugin": "npm:1.6.6"
     "@vitest/mocker": "npm:^4.0.15"
+    "@web-git-graph/protocol": "npm:1.0.7"
+    "@web-git-graph/web": "npm:1.0.7"
     "@writefull/core": "npm:^1.27.27"
     "@writefull/ui": "npm:^1.27.27"
     "@writefull/utils": "npm:^1.27.27"
@@ -11030,6 +11032,22 @@ __metadata:
     convert-source-map: "npm:^2.0.0"
     tinyrainbow: "npm:^3.1.0"
   checksum: 10c0/72409717e68018e5fe42fa173cc4eff6def8c35bd52013f86ddb414cd28d73fcc425ac62968e01a52371b3fd5a7a775536283d2f1d64432753f628712a6a4908
+  languageName: node
+  linkType: hard
+
+"@web-git-graph/protocol@npm:1.0.7":
+  version: 1.0.7
+  resolution: "@web-git-graph/protocol@npm:1.0.7"
+  checksum: 10c0/9601c67573dc41a4cb11110df6c7244d05c88ce974b49c966ba530839706037cacde05e1cf105da98485396f8edc6f46d8f1d022d1980aef759acf5413a838a7
+  languageName: node
+  linkType: hard
+
+"@web-git-graph/web@npm:1.0.7":
+  version: 1.0.7
+  resolution: "@web-git-graph/web@npm:1.0.7"
+  dependencies:
+    "@web-git-graph/protocol": "npm:1.0.7"
+  checksum: 10c0/c21f63b82cb86c619d43a481c3185f53215fe4a0ddc95e2040e854a2f815d71de4bad621e5c2fa14e561455ebcc770315cf90f53cf80b447b145d9af96bc9080
   languageName: node
   linkType: hard
 

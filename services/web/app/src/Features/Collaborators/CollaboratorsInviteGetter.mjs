@@ -2,8 +2,10 @@ import logger from '@overleaf/logger'
 import { ProjectInvite } from '../../models/ProjectInvite.mjs'
 import PrivilegeLevels from '../Authorization/PrivilegeLevels.mjs'
 import CollaboratorsInviteHelper from './CollaboratorsInviteHelper.mjs'
+import ProjectGroupHandler from '../Project/ProjectGroupHandler.mjs'
 
 async function getAllInvites(projectId) {
+  projectId = await ProjectGroupHandler.getRootProjectId(projectId)
   logger.debug({ projectId }, 'fetching invites for project')
   const invites = await ProjectInvite.find({
     projectId,
@@ -19,6 +21,7 @@ async function getAllInvites(projectId) {
 }
 
 async function getEditInviteCount(projectId) {
+  projectId = await ProjectGroupHandler.getRootProjectId(projectId)
   logger.debug({ projectId }, 'counting edit invites for project')
   const count = await ProjectInvite.countDocuments({
     projectId,
@@ -59,6 +62,7 @@ async function getSharingLinkInvite(projectId) {
 }
 
 async function getUsableAnonymousSharingLinkInvite(projectId, tokenString) {
+  projectId = await ProjectGroupHandler.getRootProjectId(projectId)
   const invite = await ProjectInvite.findOne({
     projectId,
     reusable: true,

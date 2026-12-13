@@ -11,6 +11,13 @@ describe('ProjectOptionsHandler', function () {
   const projectId = '4eecaffcbffa66588e000008'
 
   beforeEach(async function (ctx) {
+    ctx.rootProjectId = sinon.stub().callsFake(async id => id)
+    vi.doMock(
+      '../../../../app/src/Features/Project/ProjectGroupHandler.mjs',
+      () => ({
+        default: { getRootProjectId: ctx.rootProjectId },
+      })
+    )
     ctx.projectModel = class Project {}
     ctx.projectModel.updateOne = sinon.stub().resolves()
 
@@ -48,6 +55,16 @@ describe('ProjectOptionsHandler', function () {
   })
 
   describe('Setting the compiler', function () {
+    it('updates the root project when called from a GitHub branch', async function (ctx) {
+      ctx.rootProjectId.resolves('root-project')
+      await ctx.handler.promises.setCompiler(projectId, 'xelatex')
+      sinon.assert.calledWith(
+        ctx.projectModel.updateOne,
+        { _id: 'root-project' },
+        { compiler: 'xelatex' },
+        {}
+      )
+    })
     it('should perform and update on mongo', async function (ctx) {
       await ctx.handler.promises.setCompiler(projectId, 'xeLaTeX')
       const args = ctx.projectModel.updateOne.args[0]

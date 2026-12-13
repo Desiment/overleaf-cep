@@ -1,26 +1,61 @@
 import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
+import { GitHubSyncProjectGroups } from '../models/githubSyncProjectGroups.mjs'
 import Mongo from '../../../../app/src/Features/Helpers/Mongo.mjs'
 const { normalizeQuery } = Mongo
 
-function getProjectState(projectId, projection = {}) {
-  return GitHubSyncProjectStates.findOne(normalizeQuery({ projectId }), projection).lean()
+async function getProjectState(projectId) {
+  const state = await GitHubSyncProjectStates.findOne(
+    normalizeQuery({ projectId })
+  ).lean()
+  if (!state?.groupId) return state
+
+  const group = await GitHubSyncProjectGroups.findById(state.groupId).lean()
+  if (!group) throw new Error('GitHub project group is missing')
+  return {
+    ...state,
+    repoFullName: group.repoFullName,
+    repositoryId: group.repositoryId,
+    rootProjectId: group.rootProjectId,
+  }
 }
 
 function createProjectState(projectId, data) {
   return GitHubSyncProjectStates.create({
-    projectId: normalizeQuery(projectId),
-    ...data
+    ...data,
+    projectId,
   })
 }
 
-function updateProjectState(projectId, data) {
-  return GitHubSyncProjectStates.updateOne(
-    normalizeQuery({ projectId }),
-    { $set: data },
-  )
+async function updateProjectState(projectId, data) {
+  if ('projectId' in data || 'groupId' in data) {
+    throw new Error('Cannot change the identity of a GitHub branch project')
+  }
+  if ('defaultBranchName' in data || 'repoFullName' in data) {
+    const state = await getProjectState(projectId)
+    if (state?.groupId) {
+      throw new Error('Cannot retarget a GitHub branch project')
+    }
+  }
+  return GitHubSyncProjectStates.updateOne(normalizeQuery({ projectId }), {
+    $set: data,
+  })
 }
 
-function removeProjectState(projectId) {
+async function removeProjectState(projectId) {
+  const state = await getProjectState(projectId)
+  if (state?.groupId) {
+    const branchCount = await GitHubSyncProjectStates.countDocuments({
+      groupId: state.groupId,
+    })
+    if (branchCount > 1) {
+      const error = new Error(
+        'Disconnecting a multi-branch project is not supported yet'
+      )
+      error.status = 409
+      throw error
+    }
+    await GitHubSyncProjectGroups.deleteOne({ _id: state.groupId })
+  }
   return GitHubSyncProjectStates.deleteMany(normalizeQuery({ projectId }))
 }
 

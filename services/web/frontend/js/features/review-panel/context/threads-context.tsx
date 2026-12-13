@@ -72,10 +72,12 @@ export const ThreadsProvider: FC<React.PropsWithChildren> = ({ children }) => {
   const [data, setData] = useState<Threads>()
 
   const isHistoryOT = currentDocument?.isHistoryOT()
+  const { socket, isConnected } = useConnectionContext()
 
-  // load the initial threads data
+  // Reload after an ordinary reconnect as well: messages/status events can
+  // finish while this client is disconnected for Sync. Keep existing drafts.
   useEffect(() => {
-    if (isRestrictedTokenMember) {
+    if (isRestrictedTokenMember || !isConnected) {
       return
     }
 
@@ -85,16 +87,16 @@ export const ThreadsProvider: FC<React.PropsWithChildren> = ({ children }) => {
       signal: abortController.signal,
     })
       .then(data => {
-        setData(data)
+        if (!abortController.signal.aborted) setData(data)
       })
       .catch(error => {
+        if (abortController.signal.aborted) return
         debugConsole.error(error)
         captureException(error)
         // setError(error)
       })
-  }, [projectId, isRestrictedTokenMember])
-
-  const { socket } = useConnectionContext()
+    return () => abortController.abort()
+  }, [projectId, isRestrictedTokenMember, isConnected])
 
   useSocketListener(
     socket,

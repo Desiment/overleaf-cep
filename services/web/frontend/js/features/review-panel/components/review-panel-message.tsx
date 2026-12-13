@@ -59,16 +59,22 @@ export const ReviewPanelMessage: FC<{
   const hideDeleteModal = useCallback(() => setDeleting(false), [])
 
   const handleSubmit = useCallback(
-    (value: string) => {
+    async (value: string) => {
       if (hasSubmittedRef.current) {
         return
       }
       hasSubmittedRef.current = true
       // An emptied comment cancels the edit rather than saving a blank message.
-      if (value.trim().length > 0) {
-        onEdit?.(message.id, value)
+      try {
+        if (value.trim().length > 0) {
+          await onEdit?.(message.id, value)
+        }
+        setEditing(false)
+      } catch {
+        // The parent displays the error. Keep this editor and its draft intact
+        // when Sync temporarily rejects the HTTP write (or any save fails).
+        hasSubmittedRef.current = false
       }
-      setEditing(false)
     },
     [message.id, onEdit]
   )

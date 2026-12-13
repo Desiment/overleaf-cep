@@ -1,16 +1,15 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { debugConsole } from '@/utils/debugging'
-import { postJSON } from '@/infrastructure/fetch-json'
+import { postJSON, FetchError } from '@/infrastructure/fetch-json'
 import useAsync from '@/shared/hooks/use-async'
-import clientId from '@/utils/client-id'
-import {
-  OLModalBody,
-  OLModalFooter,
-} from '@/shared/components/ol/ol-modal'
+import { OLModalBody, OLModalFooter } from '@/shared/components/ol/ol-modal'
 import OLButton from '@/shared/components/ol/ol-button'
 import Notification from '@/shared/components/notification'
-import { GitSyncModalStatus, ProjectSyncState } from '../../types/git-sync-types'
+import {
+  GitSyncModalStatus,
+  ProjectSyncState,
+} from '../../types/git-sync-types'
 
 import { useReferencesContext } from '@/features/ide-react/context/references-context'
 
@@ -18,7 +17,9 @@ type GitSyncMergeModalProps = {
   handleHide: () => void
   modalStatus: GitSyncModalStatus
   setModalStatus: (modalStatus: GitSyncModalStatus) => void
-  setProjectSyncState: (projectSyncState: ProjectSyncState) => void
+  receiveOnly: boolean
+  setSyncResult: (result: 'synced' | 'received' | null) => void
+  setBusy: (busy: boolean) => void
   commitMessage: string
   setCommitMessage: (message: string) => void
   projectId: string
@@ -28,22 +29,24 @@ const GitSyncMergeModal = ({
   handleHide,
   modalStatus,
   setModalStatus,
-  setProjectSyncState,
+  receiveOnly,
+  setSyncResult,
+  setBusy,
   commitMessage,
   setCommitMessage,
-  projectId
+  projectId,
 }: GitSyncMergeModalProps) => {
-
   const { t } = useTranslation()
-  const { error, isError, isLoading, setError, runAsync } = useAsync<ProjectSyncState>()
+  const { error, setError, runAsync } = useAsync<ProjectSyncState>()
   const { indexAllReferences } = useReferencesContext()
 
   useEffect(() => {
-    if (modalStatus !== 'run-merge' &&
-        modalStatus !== 'run-merge-resolved'
-    ) return
+    if (modalStatus !== 'run-merge' && modalStatus !== 'run-merge-resolved')
+      return
 
-    const claimConflictIsResolved = (modalStatus === 'run-merge-resolved')
+    const claimConflictIsResolved = modalStatus === 'run-merge-resolved'
+    setBusy(true)
+    setSyncResult(null)
 
     runAsync(
       postJSON(`/project/${projectId}/github-sync/merge`, {
@@ -52,19 +55,17 @@ const GitSyncMergeModal = ({
     )
       .then(async data => {
         switch (data.mergeStatus) {
-
           case 'clean':
-            setModalStatus('merge-overview')
-
-            await postJSON(`/project/${projectId}/flush`)
-              .catch(e => debugConsole.error(e))
+            await postJSON(`/project/${projectId}/flush`).catch(e =>
+              debugConsole.error(e)
+            )
 
             indexAllReferences(true)
+            setSyncResult((data.canPush ?? !receiveOnly) ? 'synced' : 'received')
 
             break
 
           case 'conflict':
-            setModalStatus('show-conflict')
             break
 
           default:
@@ -73,52 +74,53 @@ const GitSyncMergeModal = ({
             setError(msError)
             throw msError
         }
-        setProjectSyncState(data)
         setCommitMessage('')
+        // The merge response is partial. Reload permissions and branch metadata.
+        setModalStatus('loading')
       })
       .catch(err => {
         debugConsole.error(err?.data?.message || err?.message || err)
-        if (err?.info?.statusCode === 403 || err?.info?.statusCode === 404) setModalStatus('loading')
+        setError(err)
       })
+      .finally(() => setBusy(false))
 
-  }, [
-    modalStatus,
-    projectId,
-    commitMessage,
-    runAsync,
-  ])
-
-  if (!isLoading && !isError) return
+    return () => setBusy(false)
+  }, [modalStatus, projectId, commitMessage, runAsync])
 
   return (
     <>
       <OLModalBody>
-        <div
-          role="status"
-          className="loading align-items-start"
-        >
-          <div
-            aria-hidden="true"
-            data-testid="ol-spinner"
-            className="spinner-border spinner-border-sm"
-          ></div>
+        {!error && (
+          <div role="status" className="loading align-items-start">
+            <div
+              aria-hidden="true"
+              data-testid="ol-spinner"
+              className="spinner-border spinner-border-sm"
+            ></div>
 
-          {t('importing_and_merging_changes_in_github')}
-        </div>
+            {t('github_sync_running')}
+          </div>
+        )}
+
+        {error && (
+          <Notification
+            type="error"
+            content={
+              (error instanceof FetchError && error.data?.message) ||
+              error.message ||
+              t('generic_something_went_wrong')
+            }
+          />
+        )}
       </OLModalBody>
 
-      {error && (
-        <Notification
-          type="error"
-          content={t('generic_something_went_wrong')}
-        />
-      )}
-
       <OLModalFooter>
-        <OLButton
-          variant="secondary"
-          onClick={handleHide}
-        >
+        {error && (
+          <OLButton variant="primary" onClick={() => setModalStatus('loading')}>
+            {t('github_check_status')}
+          </OLButton>
+        )}
+        <OLButton variant="secondary" onClick={handleHide} disabled={!error}>
           {t('close')}
         </OLButton>
       </OLModalFooter>

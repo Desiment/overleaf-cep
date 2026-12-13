@@ -605,6 +605,29 @@ const RedisManager = {
     return true
   },
 
+  // Keep the pause key in the same Redis slot as the existing project queue.
+  // real-time checks it atomically when adding client operations to that queue.
+  async pauseProjectWrites(projectId) {
+    await rclient.set(
+      `${keys.pendingProjectUpdates({ project_id: projectId })}:write-pause`,
+      '1'
+    )
+  },
+
+  async resumeProjectWrites(projectId) {
+    await rclient.del(
+      `${keys.pendingProjectUpdates({ project_id: projectId })}:write-pause`
+    )
+  },
+
+  async isProjectWritePaused(projectId) {
+    return (
+      (await rclient.exists(
+        `${keys.pendingProjectUpdates({ project_id: projectId })}:write-pause`
+      )) === 1
+    )
+  },
+
   async unblockProject(projectId) {
     const reply = await rclient.del(
       keys.projectBlock({ project_id: projectId })

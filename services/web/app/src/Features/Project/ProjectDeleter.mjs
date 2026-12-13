@@ -194,6 +194,23 @@ async function deleteProject(projectId, options = {}) {
       throw new Errors.NotFoundError('project not found')
     }
 
+    // Until group lifecycle is implemented, unlink a single-branch connection
+    // first. Never delete an authority or internal branch independently.
+    const syncState = await db.githubSyncProjectStates.findOne(
+      {
+        projectId: new ObjectId(projectId.toString()),
+      },
+      { projection: { groupId: 1 } }
+    )
+    if (project.githubSyncRootProjectId || syncState?.groupId) {
+      throw Object.assign(
+        new Error(
+          'Unlink the GitHub project before deleting it; multi-branch deletion is not supported yet'
+        ),
+        { status: 409 }
+      )
+    }
+
     try {
       // flushProjectToMongoAndDelete performs flush to mongo and history.
       await DocumentUpdaterHandler.promises.flushProjectToMongoAndDelete(

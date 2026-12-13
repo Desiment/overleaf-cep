@@ -553,12 +553,13 @@ const EditorController = {
       if (err) {
         return callback(err)
       }
-      EditorRealTimeController.emitToRoom(
-        projectId,
-        'compilerUpdated',
-        compiler
-      )
-      callback()
+      Promise.resolve(
+        EditorRealTimeController.emitToRoom(
+          projectId,
+          'compilerUpdated',
+          compiler
+        )
+      ).then(() => callback(), callback)
     })
   },
 
@@ -594,12 +595,13 @@ const EditorController = {
         if (err) {
           return callback(err)
         }
-        EditorRealTimeController.emitToRoom(
-          projectId,
-          'spellCheckLanguageUpdated',
-          languageCode
-        )
-        callback()
+        Promise.resolve(
+          EditorRealTimeController.emitToRoom(
+            projectId,
+            'spellCheckLanguageUpdated',
+            languageCode
+          )
+        ).then(() => callback(), callback)
       }
     )
   },
@@ -621,12 +623,13 @@ const EditorController = {
             cb
           ),
         cb => {
-          EditorRealTimeController.emitToRoom(
-            projectId,
-            'project:publicAccessLevel:changed',
-            { newAccessLevel }
-          )
-          cb()
+          Promise.resolve(
+            EditorRealTimeController.emitToRoom(
+              projectId,
+              'project:publicAccessLevel:changed',
+              { newAccessLevel }
+            )
+          ).then(() => cb(), cb)
         },
       ],
       callback

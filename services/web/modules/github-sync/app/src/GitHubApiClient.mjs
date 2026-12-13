@@ -256,6 +256,20 @@ function getPushPermission(token, repoFullName) {
 }
 
 // repos
+function getRepository(token, repoFullName) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getRepository')
+}
+
+function getRepositoryById(token, repositoryId) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repositories/${encodeURIComponent(repositoryId)}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getRepositoryById')
+}
+
 function createRepo(token, { name, description, isPublic, org }) {
   const url = org ? `${GITHUB_API_BASE}/orgs/${org}/repos` : `${GITHUB_API_BASE}/user/repos`
   return fetchGitHubJson(url, {
@@ -342,6 +356,44 @@ async function listRepoBranches(token, repoFullName) {
   return all
 }
 
+// Bounded, read-only data for the graph. Preserve parent SHAs for the renderer.
+async function getGraphBranchHeads(token, repoFullName, limit) {
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/branches?per_page=${limit}`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphBranchHeads'
+  )
+  return {
+    branches: json.map(branch => ({ name: branch.name, sha: branch.commit.sha })),
+    hasMore: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
+async function getGraphCommits(token, repoFullName, sha, limit) {
+  const params = new URLSearchParams({ sha, per_page: String(limit) })
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/commits?${params}`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphCommits'
+  )
+  return {
+    commits: json,
+    hasMore: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
+async function getGraphCommitDetails(token, repoFullName, sha) {
+  const { json, response } = await fetchGitHubJsonWithResponse(
+    `${GITHUB_API_BASE}/repos/${repoFullName}/commits/${sha}?per_page=100`,
+    { headers: buildHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+    'getGraphCommitDetails'
+  )
+  return {
+    commit: json,
+    hasMoreFiles: (response.headers.get('link') || '').includes('rel="next"'),
+  }
+}
+
 // Git (blobs / trees / commits)
 function uploadBlob(token, repoFullName, buffer) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/blobs`, {
@@ -409,14 +461,19 @@ function listBlobsAtCommit(token, repoFullName, commit) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/trees/${commit}?recursive=1`, {
     headers: buildHeaders(token),
     signal: AbortSignal.timeout(REQUEST_LONG_TIMEOUT_MS)
-  }, 'listBlobsAtCommit').then(r =>
-    (r.tree || [])
+  }, 'listBlobsAtCommit').then(r => {
+    if (r.truncated || (r.tree || []).some(entry => entry.type === 'commit')) {
+      const error = new Error('GitHub submodules and truncated file trees are not supported yet')
+      error.status = 422
+      throw error
+    }
+    return (r.tree || [])
       .filter(entry => entry.type === 'blob')
       .map(entry => ({
         sha: entry.sha,
         path: entry.path
       }))
-  )
+  })
 }
 
 async function listNewCommitsWithStatus(token, fullName, branchName, fromCommit) {
@@ -490,7 +547,7 @@ function compareCommits(token, repoFullName, from, to) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/compare/${from}...${to}`, {
     headers: buildHeaders(token),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  }, 'compareCommits').then(r => { r.files || [] })
+  }, 'compareCommits').then(r => r.files || [])
 }
 
 // zip
@@ -502,6 +559,9 @@ function getRepoZipball(token, repoFullName, sha) {
 }
 
 export default {
+  getGraphBranchHeads,
+  getGraphCommits,
+  getGraphCommitDetails,
   maxConcurrency,
   getOAuth2Url,
   exchangeCodeForToken,
@@ -509,6 +569,8 @@ export default {
   getUser,
   getUserAndOrgs,
   getPushPermission,
+  getRepository,
+  getRepositoryById,
   createRepo,
   listUserRepos,
   listRepoBranches,

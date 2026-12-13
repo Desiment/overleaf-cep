@@ -69,6 +69,7 @@ export const ReviewPanelComment = memo<{
             t('edit_comment_error_title'),
             t('edit_comment_error_message')
           )
+          throw err
         } finally {
           setProcessing(false)
         }

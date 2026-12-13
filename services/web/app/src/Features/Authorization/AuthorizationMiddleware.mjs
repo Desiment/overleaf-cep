@@ -45,6 +45,20 @@ const restrictedQuerySchema = z.object({
   query: z.object({ from: z.string().optional() }),
 })
 
+async function continueUnlessProjectWritesPaused(req, res, next, projectId) {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const { default: DocumentUpdaterHandler } =
+      await import('../DocumentUpdater/DocumentUpdaterHandler.mjs')
+    if (await DocumentUpdaterHandler.promises.isProjectWritePaused(projectId)) {
+      return res.status(503).json({
+        code: 'PROJECT_SYNC_PAUSED',
+        message: 'GitHub Sync is in progress. Try again after it completes.',
+      })
+    }
+  }
+  next()
+}
+
 function _handleAdminDomainRedirect(req, res) {
   if (
     AdminAuthorizationHelper.canRedirectToAdminDomain(
@@ -103,7 +117,7 @@ async function ensureUserCanReadProject(req, res, next) {
   )
   if (canRead) {
     logger.debug({ userId, projectId }, 'allowing user read access to project')
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
   logger.debug({ userId, projectId }, 'denying user read access to project')
   HttpErrorHandler.forbidden(req, res)
@@ -143,7 +157,7 @@ async function ensureUserCanWriteProjectSettings(req, res, next) {
     }
   }
 
-  next()
+  return continueUnlessProjectWritesPaused(req, res, next, projectId)
 }
 
 async function ensureUserCanDeleteOrResolveThread(req, res, next) {
@@ -163,7 +177,7 @@ async function ensureUserCanDeleteOrResolveThread(req, res, next) {
       { userId, projectId },
       'allowing user to delete or resolve a comment thread'
     )
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
 
   logger.debug(
@@ -188,7 +202,7 @@ async function ensureUserCanWriteProjectContent(req, res, next) {
       { userId, projectId },
       'allowing user write access to project content'
     )
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
   logger.debug(
     { userId, projectId },
@@ -213,7 +227,7 @@ async function ensureUserCanWriteOrReviewProjectContent(req, res, next) {
       { userId, projectId },
       'allowing user write or review access to project content'
     )
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
 
   logger.debug(
@@ -234,7 +248,7 @@ async function ensureUserCanAdminProject(req, res, next) {
   )
   if (canAdmin) {
     logger.debug({ userId, projectId }, 'allowing user admin access to project')
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
   logger.debug({ userId, projectId }, 'denying user admin access to project')
   HttpErrorHandler.forbidden(req, res)
@@ -259,7 +273,7 @@ async function ensureUserIsMessageAuthor(req, res, next) {
       { userId, projectId, messageId },
       'allowing user to modify their own message'
     )
-    return next()
+    return continueUnlessProjectWritesPaused(req, res, next, projectId)
   }
   logger.debug(
     { userId, projectId, messageId, messageAuthor: message.user_id },
