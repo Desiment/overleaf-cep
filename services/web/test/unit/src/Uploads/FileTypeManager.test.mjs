@@ -129,6 +129,8 @@ describe('FileTypeManager', function () {
         '/file.cls',
         '/file.bst',
         '/.latexmkrc',
+        '/.gitignore',
+        '/chapters/.gitignore',
         '/latexmkrc',
         '/file.lbx',
         '/other/file.lbx',
@@ -368,6 +370,13 @@ describe('FileTypeManager', function () {
   })
 
   describe('shouldIgnore', function () {
+    it('keeps root and nested .gitignore files, but still excludes Git internals', ctx => {
+      for (const path of ['.gitignore', 'repo/.gitignore', 'repo/chapters/.gitignore']) {
+        expect(ctx.FileTypeManager.shouldIgnore(path)).toBe(false)
+      }
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/config')).toBe(true)
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/.gitignore')).toBe(true)
+    })
     it('should ignore tex auxiliary files', async function (ctx) {
       const ignore = ctx.FileTypeManager.shouldIgnore('file.aux')
       ignore.should.equal(true)
@@ -386,6 +395,14 @@ describe('FileTypeManager', function () {
     it('should not ignore .latexmkrc dotfile', async function (ctx) {
       const ignore = ctx.FileTypeManager.shouldIgnore('path/.latexmkrc')
       ignore.should.equal(false)
+    })
+
+    it('keeps split latexmk configuration files used by imported projects', ctx => {
+      for (const path of ['project/.latexmkrc.make', 'project/.latexmkrc.paths', 'project/.latexmkrc.memoize']) {
+        expect(ctx.FileTypeManager.shouldIgnore(path), path).toBe(false)
+      }
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.git/.latexmkrc.make')).toBe(true)
+      expect(ctx.FileTypeManager.shouldIgnore('repo/.env')).toBe(true)
     })
 
     it('should ignore __MACOSX', async function (ctx) {

@@ -17,6 +17,8 @@ export const SHARED_PROJECT_FIELDS = [
   'tokens',
   'compiler',
   'spellCheckLanguage',
+  'buildSettings',
+  'buildSelections',
 ]
 
 export function isInclusiveProjection(projection) {

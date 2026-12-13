@@ -723,6 +723,36 @@ const EditorController = {
   },
 }
 
+// Cover the ordinary upload, restore, rename/move and deletion entry points.
+// The bypass is operation-local server state, never a request's source string.
+for (const name of [
+  'addDocWithRanges',
+  'addFile',
+  'upsertDoc',
+  'upsertFile',
+  'upsertDocWithPath',
+  'upsertFileWithPath',
+  'addFolder',
+  'mkdirp',
+  'deleteEntity',
+  'deleteEntityWithPath',
+  'renameEntity',
+  'moveEntity',
+  'appendToDoc',
+]) {
+  const original = EditorController[name]
+  EditorController[name] = function (...args) {
+    if (process.env.GITHUB_SYNC_ENABLED?.toLowerCase() !== 'true') {
+      return original(...args)
+    }
+    const callback = args[args.length - 1]
+    import('../../../../modules/github-sync/app/src/SubmoduleWriteGuard.mjs')
+      .then(({ assertEditorWrite }) => assertEditorWrite(name, args))
+      .then(() => original(...args))
+      .catch(callback)
+  }
+}
+
 EditorController.promises = {
   addDoc: promisify(EditorController.addDoc),
   addDocWithRanges: promisify(EditorController.addDocWithRanges),

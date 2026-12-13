@@ -722,6 +722,7 @@ module.exports = {
 
   // By default turn on feature flag, can be overridden per request.
   enablePdfCaching: process.env.ENABLE_PDF_CACHING === 'true',
+  enableSnapshotBuilds: process.env.ENABLE_SNAPSHOT_BUILDS === 'true',
 
   // Maximum size of text documents in the real-time editing system.
   max_doc_length: 2 * 1024 * 1024, // 2mb
@@ -870,11 +871,11 @@ module.exports = {
   ),
 
   // case-insensitive file names that is editable (doc) in the editor
-  editableFilenames: DEFAULT_EDITABLE_FILENAMES.slice(),
+  editableFilenames: [...DEFAULT_EDITABLE_FILENAMES, '.gitignore', '.gitmodules'],
 
   fileIgnorePattern:
     process.env.FILE_IGNORE_PATTERN ||
-    '**/{{__MACOSX,.git,.texpadtmp,.R,.venv,venv}{,/**},.!(latexmkrc),*.{dvi,aux,log,toc,out,pdfsync,synctex,synctex(busy),fdb_latexmk,fls,nlo,ind,glo,gls,glg,bbl,blg,doc,docx,gz,swp}}',
+    '**/{{__MACOSX,.git,.texpadtmp,.R,.venv,venv}{,/**},.!(latexmkrc|latexmkrc.*|gitignore|gitmodules),*.{dvi,aux,log,toc,out,pdfsync,synctex,synctex(busy),fdb_latexmk,fls,nlo,ind,glo,gls,glg,bbl,blg,doc,docx,gz,swp}}',
 
   validRootDocExtensions: ['tex', 'Rtex', 'ltx', 'Rnw'],
 

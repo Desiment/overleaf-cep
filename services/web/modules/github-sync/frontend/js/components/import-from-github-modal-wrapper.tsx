@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useAsync from '@/shared/hooks/use-async'
 import { debugConsole } from '@/utils/debugging'
-import { postJSON, getJSON } from '@/infrastructure/fetch-json'
+import { postJSON, getJSON, FetchError } from '@/infrastructure/fetch-json'
 import getMeta from '@/utils/meta'
 import {
   OLModal,
@@ -89,6 +89,7 @@ function ImportFromGitHubModalContent({
     isLoading: isImporting,
     isSuccess: isImported,
     isError: isErrorImport,
+    error: importError,
     runAsync: runAsyncImport,
   } = useAsync<{ projectId: string }>()
 
@@ -254,7 +255,7 @@ function ImportFromGitHubModalContent({
           <div className="notification-list">
             <Notification
               type="error"
-              content={t('something_went_wrong_server')}
+              content={(importError instanceof FetchError && importError.data?.message) || t('something_went_wrong_server')}
             />
           </div>
         )}

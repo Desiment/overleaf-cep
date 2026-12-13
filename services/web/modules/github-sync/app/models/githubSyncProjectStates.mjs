@@ -40,6 +40,10 @@ export const GitHubSyncProjectStatesSchema = new Schema(
       },
     },
     lastSyncAt: { type: Date, default: null },
+    // Undefined on old connections: infer once from the saved local baseline.
+    // Keep this separate from lastSyncVersion, which can contain unpublished work.
+    unimportedPaths: { type: [String], default: undefined },
+    submodulePaths: { type: [String], default: undefined },
     lastSyncVersion: {
       type: Number,
       default: null,
@@ -50,6 +54,8 @@ export const GitHubSyncProjectStatesSchema = new Schema(
     unmergedBranchName: { type: String, default: null },
     unmergedBranchHead: { type: String, default: null },
     conflictVersion: { type: Number, default: null },
+    reconciliation: { type: Boolean, default: false },
+    conflictPaths: { type: [String], default: undefined },
   },
   { collection: 'githubSyncProjectStates', minimize: false }
 )

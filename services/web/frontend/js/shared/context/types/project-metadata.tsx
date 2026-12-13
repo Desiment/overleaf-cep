@@ -49,6 +49,9 @@ export type MyAccessRequest = Pick<
 > | null
 
 export interface ProjectMetadata extends ProjectSettings {
+  githubSyncLinked?: boolean
+  githubSyncProtected?: boolean
+  githubSyncUnavailable?: boolean
   _id: string
   members: ProjectMember[]
   invites: ProjectMember[]

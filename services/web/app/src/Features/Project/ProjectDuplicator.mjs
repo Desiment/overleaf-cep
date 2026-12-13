@@ -51,12 +51,15 @@ async function duplicate(
     originalProjectId,
     {
       compiler: true,
+      buildSettings: true,
       imageName: true,
       rootFolder: true,
       rootDoc_id: true,
       fromV1TemplateId: true,
       fromV1TemplateVersionId: true,
       overleaf: true,
+      readOnlyDependencyPaths: true,
+      readOnlyDependencies: true,
     }
   )
   const { path: rootDocPath } = await ProjectLocator.promises.findRootDoc({
@@ -119,6 +122,15 @@ async function duplicate(
     attributes.overleaf = { history: { id: newHistoryId } }
   }
   attributes.imageName = originalProject.imageName
+  if (originalProject.buildSettings) {
+    attributes.buildSettings = _.cloneDeep(originalProject.buildSettings)
+  }
+  if (originalProject.readOnlyDependencyPaths) {
+    attributes.readOnlyDependencyPaths = [...originalProject.readOnlyDependencyPaths]
+  }
+  if (originalProject.readOnlyDependencies) {
+    attributes.readOnlyDependencies = _.cloneDeep(originalProject.readOnlyDependencies)
+  }
 
   // Now create the new project, cleaning it up on failure if necessary
   const newProject = await ProjectCreationHandler.promises.createBlankProject(

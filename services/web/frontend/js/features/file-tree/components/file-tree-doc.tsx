@@ -10,11 +10,13 @@ function FileTreeDoc({
   id,
   isFile,
   isLinkedFile,
+  readOnly,
 }: {
   name: string
   id: string
   isFile?: boolean
   isLinkedFile?: boolean
+  readOnly?: boolean
 }) {
   const type = isFile ? 'file' : 'doc'
 
@@ -49,6 +51,7 @@ function FileTreeDoc({
         type={type}
         isSelected={isSelected}
         icons={<FileTreeIcon isLinkedFile={isLinkedFile} name={name} />}
+        readOnly={readOnly}
       />
     </li>
   )

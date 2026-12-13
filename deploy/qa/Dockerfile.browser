@@ -1,0 +1,4 @@
+FROM mcr.microsoft.com/playwright:v1.66.0-noble
+WORKDIR /qa
+RUN npm install --ignore-scripts --no-audit --no-fund --save-exact playwright@1.66.0
+USER pwuser

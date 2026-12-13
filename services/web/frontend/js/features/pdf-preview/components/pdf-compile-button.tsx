@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useState } from 'react'
 import classNames from 'classnames'
 import { useDetachCompileContext as useCompileContext } from '../../../shared/context/detach-compile-context'
 import { useStopOnFirstError } from '../../../shared/hooks/use-stop-on-first-error'
@@ -18,6 +18,8 @@ import OLButton from '@/shared/components/ol/ol-button'
 import OLButtonGroup from '@/shared/components/ol/ol-button-group'
 import { useLayoutContext } from '@/shared/context/layout-context'
 import { useCommandProvider } from '@/features/ide-react/hooks/use-command-provider'
+import getMeta from '@/utils/meta'
+import BuildScenariosDialog from './build-scenarios-dialog'
 
 const modifierKey = /Mac/i.test(navigator.platform) ? 'Cmd' : 'Ctrl'
 
@@ -34,6 +36,8 @@ function sendEventAndSet<T extends boolean>(
 }
 
 function PdfCompileButton() {
+  const scenariosEnabled = Boolean(getMeta('ol-enableSnapshotBuilds'))
+  const [showScenarios, setShowScenarios] = useState(false)
   const {
     animateCompileDropdownArrow,
     autoCompile,
@@ -135,6 +139,7 @@ function PdfCompileButton() {
   )
 
   return (
+    <>
     <OLDropdown as={OLButtonGroup} className="compile-button-group">
       <OLTooltip
         description={tooltipElement}
@@ -150,6 +155,9 @@ function PdfCompileButton() {
           disabled={compiling || isNetworkStalled}
           isLoading={compiling}
           onClick={() => startCompile()}
+          onContextMenu={event => {
+            if (scenariosEnabled) { event.preventDefault(); setShowScenarios(true) }
+          }}
           className={buttonClassName}
           loadingLabel={`${t('compiling')}…`}
         >
@@ -169,6 +177,10 @@ function PdfCompileButton() {
       />
 
       <OLDropdownMenu>
+        {scenariosEnabled && <>
+          <li role="none"><OLDropdownItem as="button" onClick={() => setShowScenarios(true)}>{t('build_scenarios')}</OLDropdownItem></li>
+          <OLDropdownDivider />
+        </>}
         <OLDropdownHeader>{t('auto_compile')}</OLDropdownHeader>
         <li role="none">
           <OLDropdownItem
@@ -193,6 +205,7 @@ function PdfCompileButton() {
           </OLDropdownItem>
         </li>
         <OLDropdownDivider />
+        {!scenariosEnabled && <>
         <OLDropdownHeader>{t('compile_mode')}</OLDropdownHeader>
         <li role="none">
           <OLDropdownItem
@@ -213,6 +226,7 @@ function PdfCompileButton() {
           </OLDropdownItem>
         </li>
         <OLDropdownDivider />
+        </>}
         <OLDropdownHeader>{t('syntax_checks')}</OLDropdownHeader>
         <li role="none">
           <OLDropdownItem
@@ -279,6 +293,8 @@ function PdfCompileButton() {
         </li>
       </OLDropdownMenu>
     </OLDropdown>
+    {showScenarios && <BuildScenariosDialog projectId={getMeta('ol-project_id')} onHide={() => setShowScenarios(false)} />}
+    </>
   )
 }
 

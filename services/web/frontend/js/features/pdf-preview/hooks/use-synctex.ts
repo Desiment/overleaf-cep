@@ -82,12 +82,12 @@ export default function useSynctex(): {
     // If the root file is folder/main.tex, then synctex sees the path as folder/./main.tex
     const rootDocDirname = dirname(rootDocId)
 
-    if (rootDocDirname) {
+    if (rootDocDirname && !pdfFile?.snapshotBuild) {
       path = path.replace(RegExp(`^${rootDocDirname}`), `${rootDocDirname}/.`)
     }
 
     return path
-  }, [dirname, getCurrentDocumentId, pathInFolder, rootDocId])
+  }, [dirname, getCurrentDocumentId, pathInFolder, rootDocId, pdfFile?.snapshotBuild])
 
   const goToCodeLine = useCallback(
     (file?: string, line?: number, selectText?: string) => {
@@ -115,6 +115,7 @@ export default function useSynctex(): {
       }
       if (pdfFile?.editorId) params += `&editorId=${pdfFile.editorId}`
       if (pdfFile?.build) params += `&buildId=${pdfFile.build}`
+      if (pdfFile?.snapshotBuild) params += '&snapshotBuild=true'
 
       getJSON(`/project/${projectId}/sync/code?${params}`, { signal })
         .then(data => {
@@ -150,6 +151,7 @@ export default function useSynctex(): {
   }, [cursorPosition])
 
   const syncToPdf = useCallback(() => {
+    if (pdfFile?.synctexAvailable === false) return false
     const file = getCurrentFilePath()
     if (!file) {
       showSynctexNoFileToast()
@@ -170,7 +172,7 @@ export default function useSynctex(): {
     }
 
     return false
-  }, [getCurrentFilePath, goToPdfLocation])
+  }, [getCurrentFilePath, goToPdfLocation, pdfFile?.synctexAvailable])
 
   useEventListener(
     'cursor:editor:syncToPdf',
@@ -194,7 +196,7 @@ export default function useSynctex(): {
       selectText?: string
       visualOffset?: number
     }) => {
-      if (!position) {
+      if (!position || pdfFile?.synctexAvailable === false) {
         return
       }
 
@@ -230,6 +232,7 @@ export default function useSynctex(): {
       }
       if (pdfFile?.editorId) params.set('editorId', pdfFile.editorId)
       if (pdfFile?.build) params.set('buildId', pdfFile.build)
+      if (pdfFile?.snapshotBuild) params.set('snapshotBuild', 'true')
 
       getJSON(`/project/${projectId}/sync/pdf?${params}`, { signal })
         .then(data => {
@@ -291,6 +294,7 @@ export default function useSynctex(): {
   }, [selectedEntities, setHasSingleSelectedDoc])
 
   const canSyncToPdf: boolean =
+    pdfFile?.synctexAvailable !== false &&
     hasSingleSelectedDoc &&
     cursorPosition &&
     openDocName &&

@@ -13,6 +13,7 @@ export type ButtonProps = {
   isLoading?: boolean
   loadingLabel?: string
   onClick?: React.MouseEventHandler<HTMLButtonElement>
+  onContextMenu?: React.MouseEventHandler<HTMLButtonElement>
   onMouseDown?: React.MouseEventHandler<HTMLButtonElement>
   onMouseOver?: React.MouseEventHandler<HTMLButtonElement>
   onMouseOut?: React.MouseEventHandler<HTMLButtonElement>

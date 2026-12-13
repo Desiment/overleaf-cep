@@ -67,6 +67,16 @@ describe('GitHubBranchSelector', function () {
     await waitFor(() => expect(container.childElementCount).to.equal(0))
   })
 
+  it('offers Global Sync only when the server grants the Sync ACL', async function () {
+    const get = sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canSync: false, branches: ['main'], currentBranch: 'main' })
+    const { rerender } = render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    await screen.findByRole('option', { name: 'main' })
+    expect(screen.queryByRole('button', { name: 'Global Sync' })).not.to.exist
+    get.resolves({ linked: true, canSync: true, branches: ['main'], currentBranch: 'main' })
+    rerender(<GitHubBranchSelector projectId="root" refreshKey={true} />)
+    await screen.findByRole('button', { name: 'Global Sync' })
+  })
+
   it('retains the selector when only local branches are available', async function () {
     sinon
       .stub(fetchJSON, 'getJSON')
@@ -79,6 +89,19 @@ describe('GitHubBranchSelector', function () {
     render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
     await screen.findByRole('option', { name: 'B' })
     screen.getByText(/GitHub branch discovery is unavailable/)
+  })
+
+  it('offers owner unlink even when GitHub is unavailable', async function () {
+    sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canUnlink: true, branches: ['main'], currentBranch: 'main', remoteUnavailable: true })
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    await screen.findByRole('button', { name: /unlink github repository/i })
+  })
+
+  it('offers local unlink for an owner of a legacy single-branch connection', async function () {
+    sinon.stub(fetchJSON, 'getJSON').resolves({ linked: false, canUnlink: true })
+    render(<GitHubBranchSelector projectId="legacy" refreshKey={false} />)
+    await screen.findByRole('button', { name: /unlink github repository/i })
+    expect(screen.queryByRole('combobox')).not.to.exist
   })
 
   it('shows a navigation error and allows retry without leaving the editor', async function () {

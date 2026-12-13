@@ -1,0 +1,17 @@
+FROM debian:trixie-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      texlive-latex-base texlive-latex-recommended texlive-latex-extra \
+      texlive-xetex texlive-luatex texlive-fonts-recommended latexmk \
+      texlive-lang-cyrillic texlive-science fonts-cmu \
+      texlive-extra-utils libpdf-api2-perl \
+      texlive-fonts-extra \
+      make just python3 poppler-utils perl \
+    && rm -rf /var/lib/apt/lists/*
+# Debian ships Memoize's scripts in texmf-dist without PATH entry points.
+RUN set -eu; for tool in memoize-extract memoize-clean; do \
+      test -x "/usr/share/texlive/texmf-dist/scripts/memoize/$tool.pl" && \
+      ln -s "/usr/share/texlive/texmf-dist/scripts/memoize/$tool.pl" "/usr/local/bin/$tool.pl"; \
+    done
+ENV HOME=/tmp
+USER www-data
+WORKDIR /compile

@@ -6,16 +6,19 @@ import IntegrationCard from '@/features/integrations-panel/integration-card'
 import GitSyncModal from './modals/git-sync-modal'
 import GitHubBranchSelector from './github-branch-selector'
 import { GitSyncModalStatus } from '../types/git-sync-types'
+import Notification from '@/shared/components/notification'
 
 const GitHubSyncCard = () => {
   const { t } = useTranslation()
 
   const [showModal, setShowModal] = useState(false)
-  const { projectId, name } = useProjectContext()
+  const { projectId, name, project } = useProjectContext()
   const [modalStatus, setModalStatus] = useState<GitSyncModalStatus>('loading')
 
   return (
     <>
+      {project?.githubSyncProtected && <Notification type="info" content={t('github_branch_protected')} />}
+      {project?.githubSyncUnavailable && <Notification type="warning" content={t('github_branch_protection_unavailable')} />}
       <IntegrationCard
         title={t('github')}
         description={t('sync_with_a_github_repository')}

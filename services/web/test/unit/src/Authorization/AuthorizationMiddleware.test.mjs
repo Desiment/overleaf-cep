@@ -10,6 +10,9 @@ const MODULE_PATH =
 
 describe('AuthorizationMiddleware', function () {
   beforeEach(async function (ctx) {
+    vi.stubEnv('GITHUB_SYNC_ENABLED', 'false')
+    ctx.assertBranchWritable = vi.fn().mockResolvedValue()
+    vi.doMock('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs', () => ({ assertBranchWritable: ctx.assertBranchWritable }))
     ctx.userId = new ObjectId().toString()
     ctx.project_id = new ObjectId().toString()
     ctx.doc_id = new ObjectId().toString()
@@ -45,6 +48,7 @@ describe('AuthorizationMiddleware', function () {
     ctx.DocumentUpdaterHandler = {
       promises: {
         getComment: sinon.stub().resolves(),
+        isProjectWritePaused: sinon.stub().resolves(false),
       },
     }
 
@@ -117,11 +121,46 @@ describe('AuthorizationMiddleware', function () {
   })
 
   afterEach(function () {
+    vi.unstubAllEnvs()
     setReqValidationModeForTests(null)
   })
 
   describe('ensureCanReadProject', function () {
     testMiddleware('ensureUserCanReadProject', 'canUserReadProject')
+  })
+
+  describe('GitHub branch protection and receive-only Sync', () => {
+    beforeEach(ctx => {
+      vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
+      ctx.req.method = 'POST'
+      ctx.res.status = vi.fn().mockReturnThis()
+      ctx.res.json = vi.fn()
+      ctx.AuthorizationManager.promises.canUserWriteProjectContent.resolves(true)
+      ctx.assertBranchWritable.mockRejectedValue(Object.assign(new Error('protected'), { status: 403, code: 'GITHUB_BRANCH_PROTECTED' }))
+    })
+
+    it('blocks content mutations after checking the project ACL', async ctx => {
+      await ctx.AuthorizationMiddleware.ensureUserCanWriteProjectContent(ctx.req, ctx.res, ctx.next)
+      expect(ctx.res.status).toHaveBeenCalledWith(403)
+      expect(ctx.next).not.to.have.been.called
+    })
+
+    it('allows explicit Sync through the same write ACL despite branch protection', async ctx => {
+      await ctx.AuthorizationMiddleware.ensureUserCanSyncProject(ctx.req, ctx.res, ctx.next)
+      expect(ctx.next).to.have.been.calledOnce
+      expect(ctx.assertBranchWritable).not.toHaveBeenCalled()
+      expect(ctx.DocumentUpdaterHandler.promises.isProjectWritePaused).to.have.been.calledOnce
+    })
+
+    it('does not contact GitHub or allow Sync when the project ACL denies access', async ctx => {
+      ctx.AuthorizationManager.promises.canUserWriteProjectContent.resolves(false)
+      for (const method of ['ensureUserCanWriteProjectContent', 'ensureUserCanSyncProject']) {
+        await ctx.AuthorizationMiddleware[method](ctx.req, ctx.res, ctx.next)
+      }
+      expect(ctx.HttpErrorHandler.forbidden).to.have.been.calledTwice
+      expect(ctx.next).not.to.have.been.called
+      expect(ctx.assertBranchWritable).not.toHaveBeenCalled()
+    })
   })
 
   describe('ensureUserCanWriteProjectContent', function () {

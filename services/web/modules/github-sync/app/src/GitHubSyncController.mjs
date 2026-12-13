@@ -9,7 +9,9 @@ import TokenManager from './TokenManager.mjs'
 import api from './GitHubApiClient.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import SyncStateManager from './SyncStateManager.mjs'
-import { doGitMerge, switchProjectBranch } from './GitMerge.mjs'
+import * as GlobalSync from './GlobalSync.mjs'
+import * as UnlinkManager from './UnlinkManager.mjs'
+import { doGitMerge, switchProjectBranch, acceptRewrittenHistory } from './GitMerge.mjs'
 import { InvalidTokenError, GitNotLinkedError, AlreadyExistsError } from './GitSyncErrors.mjs'
 
 async function getConnectionStatus(req, res) {
@@ -215,7 +217,7 @@ async function gitMerge(req, res) {
   try {
     const userId = SessionManager.getLoggedInUserId(req.session)
     const commitMessage =  req.body?.message || 'Updates from Overleaf'
-    const claimConflictIsResolved = req.body.claimConflictIsResolved
+    const claimConflictIsResolved = req.body?.claimConflictIsResolved === true
 
     const mergeResult = await doGitMerge(userId, projectId, commitMessage, claimConflictIsResolved)
 
@@ -225,7 +227,50 @@ async function gitMerge(req, res) {
     const errStatus  = info?.status || 500
     logger.error(OError.getFullStack(err))
     logger.error({ info, projectId }, 'Error syncing project to GitHub')
-    return res.status(errStatus).json({ message: err.message })
+    return res.status(err.status || errStatus).json({ message: err.message, code: err.code })
+  }
+}
+
+async function acceptHistory(req, res) {
+  if (req.body?.confirmed !== true) return res.status(400).json({ message: 'Explicit confirmation is required.' })
+  try {
+    res.json(await acceptRewrittenHistory(
+      SessionManager.getLoggedInUserId(req.session), req.params.project_id,
+      req.body.message || 'Accept rewritten GitHub history', req.body.expectedHead
+    ))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
+async function globalSyncPlan(req, res) {
+  try {
+    res.json(await GlobalSync.plan(SessionManager.getLoggedInUserId(req.session), req.params.project_id))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
+async function globalSyncBranch(req, res) {
+  try {
+    res.json(await GlobalSync.syncBranch(SessionManager.getLoggedInUserId(req.session), req.params.project_id, req.body?.branchName, req.body?.message))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
+  }
+}
+
+async function deleteRemovedBranch(req, res) {
+  if (req.body?.confirmed !== true || typeof req.body?.targetProjectId !== 'string' || !/^[a-f0-9]{24}$/i.test(req.body.targetProjectId) || typeof req.body?.branchName !== 'string') {
+    return res.status(400).json({ message: 'Confirm a specific branch before deleting its Overleaf representation.' })
+  }
+  try {
+    res.json(await GlobalSync.deleteBranch(
+      SessionManager.getLoggedInUserId(req.session), req.params.project_id,
+      req.body.targetProjectId, req.body.branchName,
+      { deleterUser: SessionManager.getSessionUser(req.session), ipAddress: req.ip, deletedReason: 'user' }
+    ))
+  } catch (error) {
+    res.status(error.status || OError.getFullInfo(error)?.status || 500).json({ message: error.message, code: error.code })
   }
 }
 
@@ -299,13 +344,22 @@ async function getArchivedDocument(req, res) {
   }
 }
 
-// Unlink user's Git server account
+async function getUnlinkPlan(req, res) {
+  try {
+    res.json(await UnlinkManager.plan(SessionManager.getLoggedInUserId(req.session), req.params.project_id))
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message })
+  }
+}
+
+// Unlink the project locally; account credentials are deliberately untouched.
 async function unlinkRepo(req, res) {
   const { project_id: projectId } = req.params
   const userId = SessionManager.getLoggedInUserId(req.session)
   try {
-    const ownerEmail = await GitHubSyncHandler.unlinkRepo(userId, projectId)
-    if (ownerEmail) return res.status(403).json({ ownerEmail })
+    return res.json(await UnlinkManager.unlink(userId, projectId, req.body, {
+      deleterUser: SessionManager.getSessionUser(req.session), ipAddress: req.ip, deletedReason: 'user',
+    }))
   } catch (err) {
     const info = OError.getFullInfo(err)
     const errStatus  = info?.status || 500
@@ -313,9 +367,12 @@ async function unlinkRepo(req, res) {
     logger.error({ info, projectId }, 'Error unlinking repo from project')
     return res.status(err.status || errStatus).json({ message: err.message })
   }
-  res.sendStatus(200)
 }
 export default {
+  getUnlinkPlan: expressify(getUnlinkPlan),
+  globalSyncPlan: expressify(globalSyncPlan),
+  globalSyncBranch: expressify(globalSyncBranch),
+  deleteRemovedBranch: expressify(deleteRemovedBranch),
   getGitGraph: expressify(getGitGraph),
   getConnectionStatus: expressify(getConnectionStatus),
   getProjectState: expressify(getProjectState),
@@ -329,6 +386,7 @@ export default {
   exportProject: expressify(exportProject),
   getMergeOverview: expressify(getMergeOverview),
   gitMerge: expressify(gitMerge),
+  acceptHistory: expressify(acceptHistory),
   changeBranch: expressify(changeBranch),
   listProjectBranches: expressify(listProjectBranches),
   listArchivedDocuments: expressify(listArchivedDocuments),

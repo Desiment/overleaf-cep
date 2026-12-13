@@ -2,6 +2,7 @@ import { pipeline } from 'node:stream/promises'
 import Metrics from '@overleaf/metrics'
 import ProjectGetter from '../Project/ProjectGetter.mjs'
 import CompileManager from './CompileManager.mjs'
+import { BuildScenarioError } from './BuildScenarioError.mjs'
 import ClsiManager from './ClsiManager.mjs'
 import logger from '@overleaf/logger'
 import Settings from '@overleaf/settings'
@@ -163,6 +164,7 @@ const compileSchema = z.object({
     enable_pdf_caching: z.string().optional(),
   }),
   body: z.strictObject({
+    useBuildScenario: z.boolean().optional(),
     stopOnFirstError: z.boolean().optional(),
     editorId: z.uuid().optional(),
     rootResourcePath: zz.filepath().optional(),
@@ -381,6 +383,7 @@ const compileAndDownloadPdfSchema = z.object({
 })
 
 const syncTeXBaseQuery = {
+  snapshotBuild: z.literal('true').optional(),
   editorId: z.uuid().optional(),
   buildId: zz.buildId(),
   clsiserverid: zz.clsiServerId().optional(),
@@ -428,6 +431,7 @@ const _CompileController = {
       editorId: body.editorId,
       rootResourcePath: body.rootResourcePath,
     }
+    if (body.useBuildScenario === true) options.useBuildScenario = true
 
     if (body.rootDoc_id) {
       options.rootDoc_id = body.rootDoc_id
@@ -481,6 +485,8 @@ const _CompileController = {
       buildId,
       clsiCacheShard,
       instanceType,
+      warnings,
+      snapshotBuild,
     } = await CompileManager.promises
       .compile(projectId, userId, options)
       .catch(error => {
@@ -577,6 +583,8 @@ const _CompileController = {
     res.json({
       status,
       outputFiles,
+      ...(warnings ? { warnings } : {}),
+      ...(snapshotBuild ? { snapshotBuild: true } : {}),
       outputFilesArchive,
       compileGroup: limits?.compileGroup,
       clsiServerId,
@@ -828,7 +836,7 @@ const _CompileController = {
   async proxySyncPdf(req, res) {
     const {
       params: { Project_id: projectId },
-      query: { page, h, v, editorId, buildId, clsiserverid: clsiServerId },
+      query: { page, h, v, editorId, buildId, snapshotBuild, clsiserverid: clsiServerId },
     } = parseReq(req, proxySyncPdfSchema, { logOnly: true })
     if (!editorId?.match(/^[a-f0-9-]+$/)) throw new Error('invalid ?editorId')
     if (!buildId?.match(/^[a-f0-9-]+$/)) throw new Error('invalid ?buildId')
@@ -849,7 +857,7 @@ const _CompileController = {
       buildId,
       clsiServerId,
       'pdf',
-      { page, h, v }
+      { page, h, v, ...(snapshotBuild === 'true' ? { snapshotBuild } : {}) }
     )
   },
 
@@ -860,6 +868,7 @@ const _CompileController = {
         file,
         line,
         column,
+        snapshotBuild,
         editorId,
         buildId,
         clsiserverid: clsiServerId,
@@ -893,7 +902,7 @@ const _CompileController = {
       buildId,
       clsiServerId,
       'code',
-      { file, line, column }
+      { file, line, column, ...(snapshotBuild === 'true' ? { snapshotBuild } : {}) }
     )
   },
 
@@ -1114,7 +1123,13 @@ function canTryClsiCacheFallback(req, res, editorId, file, action, err) {
 
 const CompileController = {
   COMPILE_TIMEOUT_MS,
-  compile: expressify(_CompileController.compile),
+  compile: expressify(async (req, res) => {
+    try { return await _CompileController.compile(req, res) }
+    catch (error) {
+      if (!(error instanceof BuildScenarioError)) throw error
+      return res.status(error.status).json({ message: error.message })
+    }
+  }),
   stopCompile: expressify(_CompileController.stopCompile),
   compileSubmission: expressify(_CompileController.compileSubmission),
   downloadPdf: expressify(_CompileController.downloadPdf), //

@@ -47,7 +47,7 @@ type DropResult = {
   dropEffect: DataTransfer['dropEffect']
 }
 
-export function useDraggable(draggedEntityId: string) {
+export function useDraggable(draggedEntityId: string, readOnly = false) {
   const { t } = useTranslation()
 
   const { fileTreeData, fileTreeReadOnly } = useFileTreeData()
@@ -74,7 +74,7 @@ export function useDraggable(draggedEntityId: string) {
       }
     },
     canDrag() {
-      return !fileTreeReadOnly && isDraggable
+      return !fileTreeReadOnly && !readOnly && isDraggable
     },
     end(item: DragObject, monitor: DragSourceMonitor<DragObject, DropResult>) {
       if (monitor.didDrop()) {

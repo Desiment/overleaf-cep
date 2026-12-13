@@ -11,8 +11,13 @@ import TokenManager from './TokenManager.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
 import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
-import { sameFiles, snapshotHashes } from './SnapshotFiles.mjs'
+import { sameFiles } from './SnapshotFiles.mjs'
+import { loadFilePolicy } from './SyncFilePolicy.mjs'
+import { createGitIgnore } from './GitIgnore.mjs'
 import { GitHubSyncProjectStates } from '../models/githubSyncProjectStates.mjs'
+import { inspectBranch } from './BranchSyncStatus.mjs'
+import { getExportDependencies, prepareDependencyExport } from './SubmoduleExport.mjs'
+import { inSubmodule, submoduleError } from './SubmoduleTree.mjs'
 
 async function getGitConnState(userId) {
   try {
@@ -39,6 +44,7 @@ async function getProjectState(userId, projectId) {
     pss = {
       mergeStatus, repoFullName, defaultBranchName, unmergedBranchName,
       lastSyncCommit, lastSyncAt, hasIndependentBranches: Boolean(state.groupId),
+      reconciliation: state.reconciliation, conflictPaths: state.conflictPaths,
     }
     pss.hasMultipleBranches = Boolean(state.groupId) &&
       (await GitHubSyncProjectStates.countDocuments({ groupId: state.groupId })) > 1
@@ -67,25 +73,11 @@ async function getProjectState(userId, projectId) {
   const token = await TokenManager.getUserToken(userId)
   // Verify read access. Lack of push access still permits receive-only Sync.
   const repository = await api.getRepository(token, pss.repoFullName)
-  pss.canPush = repository.permissions?.push === true
-  pss.canUnlink = pss.isOwner && !pss.hasMultipleBranches
+  const status = await inspectBranch(token, state)
+  Object.assign(pss, status)
+  pss.canPush = repository.permissions?.push === true && !status.protected && !status.deleted
+  pss.canUnlink = pss.isOwner
   return pss
-}
-
-async function unlinkRepo(userId, projectId) {
-  const { owner_ref } = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
-  if (owner_ref.toString() !== userId) {
-    let ownerEmail
-    try {
-      ownerEmail = await UserGetter.promises.getUserEmail(owner_ref)
-    } catch (err) {
-      logger.error({ err, userId }, "failed get user email")
-      ownerEmail = 'nobody@nowhere'
-    }
-    return ownerEmail
-  }
-  await SyncStateManager.removeProjectState(projectId)
-  return null
 }
 
 
@@ -107,47 +99,36 @@ async function getUserAndOrgs(userId) {
 async function getMergeOverview(userId, projectId) {
   const projectSyncState = await SyncStateManager.getProjectState(projectId)
   if (!projectSyncState) throw new GitNotLinkedError(projectId)
-  const { repoFullName, defaultBranchName, lastSyncCommit, lastSyncVersion, mergeStatus } = projectSyncState
-
-  if (mergeStatus === 'conflict') return null
+  const { repoFullName, lastSyncCommit, lastSyncVersion } = projectSyncState
 
   const token = await TokenManager.getUserToken(userId)
+  const status = await inspectBranch(token, projectSyncState)
+  if (status.deleted) return { ...status, isProjectUpdated: null }
+  if (status.mergeStatus === 'conflict') return null
   const currentVersion = await HistoryManager.latestVersion(projectId.toString())
-  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const blobs = await api.listBlobsAtCommit(token, repoFullName, lastSyncCommit)
-  const isProjectUpdated = !sameFiles(
-    snapshotHashes(snapshot), Object.fromEntries(blobs.map(({ path, sha }) => [path, sha]))
-  )
+  let policy
   try {
-    const commitsAndStatus = await api.listNewCommitsWithStatus(token, repoFullName, defaultBranchName, lastSyncCommit)
-    if(commitsAndStatus.diverged) {
-      await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'diverged' } )
-    }
-    return { ...commitsAndStatus, isProjectUpdated }
-  } catch (err) {
-    if (err instanceof NotFoundError) {
-      // what is the reason of NotFoundError? is it a missing commit or not?
-      let canPush
-      try {
-        canPush = await api.getPushPermission(token, repoFullName)
-      } catch (e) {
-        logger.error({ error: e }, "failed to check push permission")
-        canPush = false
-      }
-      if (!canPush) throw err
-      await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'diverged' } )
-      return { commits: [], diverged: true, isProjectUpdated }
-    } else {
-      throw err
-    }
+    policy = await loadFilePolicy({
+      token, projectId, repoFullName, baseCommit: lastSyncCommit,
+      currentVersion, lastSyncVersion, unimportedPaths: projectSyncState.unimportedPaths,
+      submodulePaths: projectSyncState.submodulePaths,
+    })
+  } catch (error) {
+    if (!status.diverged || !(error instanceof NotFoundError)) throw error
+    // Keep the live rewrite status visible even if its old baseline is gone.
+    // Missing diagnostics must not be presented as "no local changes".
+    return { ...status, isProjectUpdated: null }
   }
+  const { hashes, base } = policy
+  const isProjectUpdated = !sameFiles(hashes, base)
+  return { ...status, isProjectUpdated }
 }
 
 async function importRepo(userId, projectName, repoFullName, defaultBranchName) {
   const token = await TokenManager.getUserToken(userId)
   const repository = await api.getRepository(token, repoFullName)
   const commit = await api.getBranchHead(token, repository.full_name, defaultBranchName)
-  const { projectId, lastSyncVersion } = await importProjectAtCommit({
+  const { projectId, lastSyncVersion, submodulePaths } = await importProjectAtCommit({
     token,
     ownerId: userId,
     projectName,
@@ -157,15 +138,18 @@ async function importRepo(userId, projectName, repoFullName, defaultBranchName) 
   await BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
     lastSyncCommit: commit,
     lastSyncVersion,
+    ...(submodulePaths ? { submodulePaths } : {}),
   }, userId)
   return projectId
 }
 
 async function exportProject(userId, projectId, repoOptions) {
-  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1 })
+  const project = await ProjectGetter.promises.getProject(projectId, { owner_ref: 1, rootFolder: 1, readOnlyDependencyPaths: 1, readOnlyDependencies: 1 })
   if (!project || String(project.owner_ref) !== String(userId)) {
     throw Object.assign(new Error('Only the project owner can link a repository'), { status: 403 })
   }
+  const dependencies = getExportDependencies(project)
+  const roots = dependencies.map(dependency => dependency.path)
   const isLinked = await SyncStateManager.getProjectState(projectId)
   if (isLinked) {
     throw new OError('Project is already linked to Git server', { projectId })
@@ -173,17 +157,36 @@ async function exportProject(userId, projectId, repoOptions) {
 
   const token = await TokenManager.getUserToken(userId)
 
+  await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
+
+  let currentVersion = await HistoryManager.latestVersion(projectId)
+  let currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
+  const readFile = async path => Buffer.from(
+    await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path), 'base64'
+  )
+  let dependencyExport
+  if (dependencies.length) {
+    if (!currentPaths.paths.includes('.gitmodules')) throw submoduleError('Restore .gitmodules before publishing this copy.', 409)
+    dependencyExport = await prepareDependencyExport(dependencies, readFile, token)
+    if (dependencyExport.changed) {
+      // Canonical URLs must be present locally too, or the next Sync would see
+      // a modified .gitmodules. Use normal editor operations, retaining history.
+      const { Readable } = await import('node:stream')
+      const { default: UpdateMerger } = await import('../../../../app/src/Features/ThirdPartyDataStore/UpdateMerger.mjs')
+      await UpdateMerger.promises.mergeUpdate(userId, projectId, '/.gitmodules', Readable.from([dependencyExport.gitmodules]), 'github')
+      await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
+      currentVersion = await HistoryManager.latestVersion(projectId)
+      currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
+    }
+  }
+  const parentPaths = currentPaths.paths.filter(path => !inSubmodule(path, roots))
+  const ignores = await createGitIgnore(parentPaths, readFile)
   const repository = await api.createRepo(token, repoOptions)
   const { full_name: repoFullName, default_branch: defaultBranchName } = repository
 
-  await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
-
-  const currentVersion = await HistoryManager.latestVersion(projectId)
-  const currentPaths = await HistoryManager.getPathsAtVersion(projectId, currentVersion)
-
   const limit = pLimit(api.maxConcurrency)
   const blobData = await Promise.all(
-    currentPaths.paths.map((path) =>
+    parentPaths.filter(path => (dependencies.length && path === '.gitmodules') || !ignores(path)).map((path) =>
       limit(async () => {
         const buffer = await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path)
         const sha = await api.uploadBlob(token, repoFullName, buffer)
@@ -192,7 +195,7 @@ async function exportProject(userId, projectId, repoOptions) {
     )
   )
 
-  const tree = await api.createTree(token, repoFullName, blobData)
+  const tree = await api.createTree(token, repoFullName, [...blobData, ...(dependencyExport?.gitlinks || [])])
   const initialCommit = await api.createCommit(token, repoFullName, {
     tree,
     message: 'Initial Overleaf import',
@@ -204,13 +207,13 @@ async function exportProject(userId, projectId, repoOptions) {
   return BranchProjectManager.createGroup(projectId, repository, defaultBranchName, {
     lastSyncCommit: initialCommit,
     lastSyncVersion: currentVersion,
+    ...(roots.length ? { submodulePaths: roots } : {}),
   }, userId)
 }
 
 export default {
   exportProject,
   getProjectState,
-  unlinkRepo,
   importRepo,
   getGitConnState,
   listUserRepos,

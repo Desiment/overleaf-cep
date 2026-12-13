@@ -539,6 +539,7 @@ export const LocalCompileProvider: FC<React.PropsWithChildren> = ({
 
         handleLogFiles(outputFiles, data, abortController.signal).then(
           (result: Record<string, any>) => {
+            if (abortController.signal.aborted) return
             setRawLog(result.log)
             setLogEntries(result.logEntries)
             setLogEntryAnnotations(

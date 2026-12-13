@@ -48,10 +48,28 @@ export const ProjectSchema = new Schema(
     ],
     rootDoc_id: { type: ObjectId },
     rootFolder: [FolderSchema],
+    // Retained dependency boundaries after GitHub unlink; no repository/group
+    // identity or credentials. Sources remain read-only, including empty roots.
+    readOnlyDependencyPaths: { type: [String], default: undefined },
+    // Pinned top-level dependencies survive copying/unlinking independently of
+    // Sync state. parentRepo resolves original relative URLs, not an active link.
+    readOnlyDependencies: {
+      type: [new Schema({ path: String, repo: String, commit: String, parentRepo: String }, { _id: false })],
+      default: undefined,
+    },
     mainBibliographyDoc_id: { type: ObjectId },
     version: { type: Number }, // incremented for every change in the project structure (folders and filenames)
     publicAccesLevel: { type: String, default: 'private' },
     compiler: { type: String, default: settings.defaultLatexCompiler },
+    // Definitions and per-user choices follow the logical project's authority.
+    buildSettings: {
+      type: new Schema({
+        version: Number,
+        scenarios: [new Schema({ id: String, name: String, script: String, outputdir: String, auxdir: String }, { _id: false })],
+      }, { _id: false }),
+      default: undefined,
+    },
+    buildSelections: { type: Map, of: String, default: undefined },
     spellCheckLanguage: { type: String, default: 'en' },
     deletedByExternalDataSource: { type: Boolean, default: false },
     description: { type: String, default: '' },

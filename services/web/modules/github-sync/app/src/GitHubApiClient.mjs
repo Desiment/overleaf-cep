@@ -427,8 +427,8 @@ function createTree(token, repoFullName, entries, base_tree) {
       tree: entries.map(e => ({
         path: e.path,
         sha: e.sha,
-        mode: '100644',
-        type: 'blob',
+        mode: e.type === 'commit' ? '160000' : '100644',
+        type: e.type === 'commit' ? 'commit' : 'blob',
       })),
       ...(base_tree && { base_tree }),
     },
@@ -456,17 +456,20 @@ function getCommitTree(token, repoFullName, commit) {
   }, 'getCommitTree').then(r => r.tree.sha)
 }
 
-function listBlobsAtCommit(token, repoFullName, commit) {
+function listBlobsAtCommit(token, repoFullName, commit, includeGitlinks = false) {
 // can use commit sha here instead of tree sha
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/trees/${commit}?recursive=1`, {
     headers: buildHeaders(token),
     signal: AbortSignal.timeout(REQUEST_LONG_TIMEOUT_MS)
   }, 'listBlobsAtCommit').then(r => {
-    if (r.truncated || (r.tree || []).some(entry => entry.type === 'commit')) {
-      const error = new Error('GitHub submodules and truncated file trees are not supported yet')
+    if (r.truncated || (!includeGitlinks && (r.tree || []).some(entry => entry.type === 'commit'))) {
+      const error = new Error(r.truncated
+        ? 'GitHub returned a truncated file tree; import or Sync cannot continue.'
+        : 'This operation does not support Git submodules.')
       error.status = 422
       throw error
     }
+    if (includeGitlinks) return r.tree || []
     return (r.tree || [])
       .filter(entry => entry.type === 'blob')
       .map(entry => ({
@@ -497,6 +500,13 @@ async function listNewCommitsWithStatus(token, fullName, branchName, fromCommit)
 }
 
 // branches
+function getBranch(token, repoFullName, branchName) {
+  return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/branches/${encodeURIComponent(branchName)}`, {
+    headers: buildHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }, 'getBranch')
+}
+
 function getBranchHead(token, repoFullName, branchName) {
   return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/git/ref/heads/${encodeURIComponent(branchName)}`, {
     headers: buildHeaders(token),
@@ -534,13 +544,20 @@ function deleteBranch(token, repoFullName, branchName) {
 }
 
 // merge / compare
-function mergeBranch(token, repoFullName, base, head) {
-  return fetchGitHubJson(`${GITHUB_API_BASE}/repos/${repoFullName}/merges`, {
+async function mergeBranch(token, repoFullName, base, head) {
+  const { response } = await fetchGitHubStreamWithResponse(`${GITHUB_API_BASE}/repos/${repoFullName}/merges`, {
     method: 'POST',
     headers: buildHeaders(token),
     json: { base, head },
     signal: AbortSignal.timeout(REQUEST_LONG_TIMEOUT_MS)
-  }, 'mergeBranch').then(r => r.sha)
+  }, 'mergeBranch')
+  // GitHub returns 204 when head is already an ancestor of base. Do not ask
+  // the JSON fetch helper to parse that empty response.
+  if (response.status === 204) {
+    await response.text()
+    return null
+  }
+  return (await response.json()).sha
 }
 
 function compareCommits(token, repoFullName, from, to) {
@@ -582,6 +599,7 @@ export default {
   listBlobsAtCommit,
   listNewCommitsWithStatus,
   getBranchHead,
+  getBranch,
   createBranch,
   updateBranch,
   deleteBranch,

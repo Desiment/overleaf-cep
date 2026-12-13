@@ -35,6 +35,13 @@ The CLSI can be configured through the following environment variables:
 
 Further environment variables configure the [metrics module](https://github.com/overleaf/metrics-module)
 
+Configurable snapshot builds have a gated backend path, disabled by default via
+`ENABLE_SNAPSHOT_BUILDS` (required in both web and CLSI, in addition to sandboxed
+compiles). Shared scenarios and selection now have a gated web UI. The request contract,
+limits and remaining output/navigation integration are
+documented in [SNAPSHOT-BUILDS.md](SNAPSHOT-BUILDS.md).
+The editor and compile API expose it only when these gates are enabled.
+
 ## Installation
 
 The CLSI can be installed and set up as part of the entire [Overleaf stack](https://github.com/overleaf/overleaf) (complete with front end editor and document storage), or it can be run as a standalone service. To run is as a standalone service, first checkout this repository:

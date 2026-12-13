@@ -1,4 +1,5 @@
 import pLimit from 'p-limit'
+import { randomUUID } from 'node:crypto'
 import Settings from '@overleaf/settings'
 import logger from '@overleaf/logger'
 import SyncStateManager from './SyncStateManager.mjs'
@@ -7,14 +8,25 @@ import HistoryManager from './HistoryManager.mjs'
 import { GitConflictError, GitNotLinkedError } from './GitSyncErrors.mjs'
 import TokenManager from './TokenManager.mjs'
 import LockManager from '../../../../app/src/infrastructure/LockManager.mjs'
-import ProjectGetter from '../../../../app/src/Features/Project/ProjectGetter.mjs'
 import DocumentUpdaterHandler from '../../../../app/src/Features/DocumentUpdater/DocumentUpdaterHandler.mjs'
-import { entryHash as getEntryHash, snapshotHashes, sameFiles } from './SnapshotFiles.mjs'
+import { sameFiles } from './SnapshotFiles.mjs'
 import { mergeForReceive } from './ReceiveOnlyMerge.mjs'
+import { loadFilePolicy, preserveLocalFiles, getGitBlobMap, readSnapshotFile, readGitFile } from './SyncFilePolicy.mjs'
+import { withSubmoduleOperation, prepareSubmodules, assertNoSubmoduleCollision } from './SubmoduleManager.mjs'
+import { inspectBranch, assertPublishable, syncError } from './BranchSyncStatus.mjs'
+import { reconcileHistory, assertConflictMerged } from './RewrittenHistory.mjs'
+import { saveDependencyMetadata } from './SubmoduleExport.mjs'
 
 const SyncLockManager = LockManager.withTimeout(300) // 5 min
 
-export async function doGitMerge(userId, projectId, message, claimConflictIsResolved) {
+export async function acceptRewrittenHistory(userId, projectId, message, expectedHead) {
+  if (!/^[a-f0-9]{40}$/.test(expectedHead || '')) {
+    throw syncError('Confirm a specific GitHub commit before accepting rewritten history.', 'GITHUB_CONFIRMATION_REQUIRED', 400)
+  }
+  return doGitMerge(userId, projectId, message, false, expectedHead)
+}
+
+export async function doGitMerge(userId, projectId, message, claimConflictIsResolved, acceptedHead) {
   return await SyncLockManager.promises.runWithLock(
     'gitSync',
     projectId,
@@ -25,12 +37,13 @@ export async function doGitMerge(userId, projectId, message, claimConflictIsReso
           '../../../../app/src/Features/Editor/EditorRealTimeController.mjs'
         )
         await EditorRealTimeController.emitToRoom(projectId, 'githubSync:pause')
-        return await doGitMergeWithoutLock(
+        return await withSubmoduleOperation({ projectId }, () => doGitMergeWithoutLock(
           userId,
           projectId,
           message,
-          claimConflictIsResolved
-        )
+          claimConflictIsResolved,
+          acceptedHead
+        ))
       } finally {
         await DocumentUpdaterHandler.promises.resumeProjectWrites(projectId)
       }
@@ -38,88 +51,8 @@ export async function doGitMerge(userId, projectId, message, claimConflictIsReso
   )
 }
 
-export async function switchProjectBranch(userId, projectId, branchName) {
-  return await SyncLockManager.promises.runWithLock(
-    'gitSync',
-    projectId,
-    () => switchProjectBranchWithoutLock(userId, projectId, branchName)
-  )
-}
-
-async function switchProjectBranchWithoutLock(userId, projectId, branchName) {
-  if (typeof branchName !== 'string' || branchName.length === 0) {
-    throw createSyncStateError('A branch name is required', 400)
-  }
-
-  const projectSyncState = await SyncStateManager.getProjectState(projectId)
-  if (!projectSyncState) throw createSyncStateError('GitHub is not linked to this project', 404)
-
-  // The legacy switch replaces files in place. Never use it on a branch-local
-  // project; navigation to the separate project is implemented in stage 2.
-  if (projectSyncState.groupId) {
-    throw createSyncStateError('Navigation between independent GitHub branches is not available yet', 409)
-  }
-
-  const { owner_ref: ownerRef } = await ProjectGetter.promises.getProject(
-    projectId,
-    { owner_ref: 1 },
-  )
-  if (ownerRef.toString() !== userId) {
-    throw createSyncStateError('Only the project owner can change the GitHub branch', 403)
-  }
-
-  if (projectSyncState.mergeStatus !== 'clean') {
-    throw createSyncStateError('The project must have a clean GitHub sync before changing branches', 409)
-  }
-
-  if (!projectSyncState.defaultBranchName || !projectSyncState.lastSyncCommit) {
-    throw createSyncStateError('The project has an incomplete GitHub sync state', 409)
-  }
-
-  await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
-  const currentVersion = await HistoryManager.latestVersion(projectId)
-  if (currentVersion !== projectSyncState.lastSyncVersion) {
-    throw createSyncStateError('Sync the project to GitHub before changing branches', 409)
-  }
-
-  const token = await TokenManager.getUserToken(userId)
-  const currentBranchHead = await api.getBranchHead(
-    token,
-    projectSyncState.repoFullName,
-    projectSyncState.defaultBranchName,
-  )
-  if (currentBranchHead !== projectSyncState.lastSyncCommit) {
-    throw createSyncStateError('Sync the latest GitHub changes before changing branches', 409)
-  }
-
-  const newBranchHead = await api.getBranchHead(
-    token,
-    projectSyncState.repoFullName,
-    branchName,
-  )
-  const lastSyncVersion = await applyGitSnapshotToProject({
-    token,
-    userId,
-    projectId,
-    repoFullName: projectSyncState.repoFullName,
-    lastSyncCommit: newBranchHead,
-  })
-
-  await SyncStateManager.updateProjectState(projectId, {
-    defaultBranchName: branchName,
-    lastSyncCommit: newBranchHead,
-    lastSyncVersion,
-    mergeStatus: 'clean',
-    unmergedBranchName: null,
-    unmergedBranchHead: null,
-    conflictVersion: null,
-  })
-
-  return {
-    defaultBranchName: branchName,
-    lastSyncCommit: newBranchHead,
-    lastSyncVersion,
-  }
+export async function switchProjectBranch() {
+  throw createSyncStateError('Legacy in-place branch switching is disabled. Import the repository to use independent branches; navigation must not perform Sync.', 409)
 }
 
 function createSyncStateError(message, status) {
@@ -128,15 +61,25 @@ function createSyncStateError(message, status) {
   return error
 }
 
-async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIsResolved) {
+async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIsResolved, acceptedHead) {
   const projectSyncState = await SyncStateManager.getProjectState(projectId)
   if (!projectSyncState) throw new GitNotLinkedError(projectId)
   const {
     repoFullName,
     defaultBranchName,
-    mergeStatus,
     unmergedBranchName
   } = projectSyncState
+
+  const token = await TokenManager.getUserToken(userId)
+  const status = await inspectBranch(token, projectSyncState)
+  const mergeStatus = status.mergeStatus
+  if (status.deleted) throw syncError('The branch was deleted on GitHub. Its Overleaf files and history are retained.', 'GITHUB_BRANCH_DELETED')
+  if (acceptedHead && (mergeStatus !== 'diverged' || acceptedHead !== status.head)) {
+    throw syncError('The GitHub branch changed. Review and confirm its current history.', 'GITHUB_CONFIRMATION_STALE')
+  }
+  if (mergeStatus === 'diverged' && !acceptedHead) {
+    throw syncError('Rewritten GitHub history requires separate confirmation before Sync.', 'GITHUB_HISTORY_REWRITTEN')
+  }
 
   // do nothing if conflict is not yet resolved and 'Sync' button is pushed
   // do nothing if conflict is already resolved and 'I have manually merged' button is pushed
@@ -145,17 +88,16 @@ async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIs
     claimConflictIsResolved && mergeStatus !== 'conflict'
   ) return { mergeStatus, repoFullName, unmergedBranchName }
 
-  const token = await TokenManager.getUserToken(userId)
-
   await DocumentUpdaterHandler.promises.flushProjectToMongo(projectId)
 
   const currentVersion = await HistoryManager.latestVersion(projectId)
-  const defaultBranchHead = await api.getBranchHead(token, repoFullName, defaultBranchName)
-  const canPush = await api.getPushPermission(token, repoFullName)
-  if (!canPush && mergeStatus !== 'clean') {
-    throw createSyncStateError('Publication access is required to resume conflict resolution.', 403)
+  const defaultBranchHead = status.head
+  const canPush = !status.protected && await api.getPushPermission(token, repoFullName)
+  const dependencies = await prepareSubmodules(token, repoFullName, defaultBranchHead)
+  if (dependencies.roots.length) {
+    const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
+    assertNoSubmoduleCollision(snapshot, projectSyncState.submodulePaths || [], dependencies.roots)
   }
-
   let newUnmergedBranchName
 
   switch (mergeStatus) {
@@ -173,24 +115,18 @@ async function doGitMergeWithoutLock(userId, projectId, message, claimConflictIs
       break
 
     case 'conflict':
-      newUnmergedBranchName = await resolveConflictSyncState(
-        token,
-        userId,
-        projectSyncState,
-        currentVersion,
-        defaultBranchHead
-      )
+      await assertConflictMerged(token, projectSyncState, defaultBranchHead)
+      newUnmergedBranchName = await reconcileHistory({
+        token, userId, state: projectSyncState, currentVersion,
+        head: defaultBranchHead, canPush, message, continuing: true,
+      })
       break
 
     case 'diverged':
-      newUnmergedBranchName = await resolveDetachedSyncState(
-        token,
-        userId,
-        projectSyncState,
-        currentVersion,
-        defaultBranchHead,
-        message,
-      )
+      newUnmergedBranchName = await reconcileHistory({
+        token, userId, state: projectSyncState, currentVersion,
+        head: defaultBranchHead, canPush, message,
+      })
       break
 
     default:
@@ -219,15 +155,28 @@ async function resolveCleanSyncState(
   canPush,
 ) {
   const { projectId, repoFullName, defaultBranchName } = projectSyncState
-  const localSnapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const local = snapshotHashes(localSnapshot)
-  const base = await getGitBlobMap(token, repoFullName, projectSyncState.lastSyncCommit)
+  const policy = await loadFilePolicy({
+    token, projectId, repoFullName, currentVersion,
+    baseCommit: projectSyncState.lastSyncCommit,
+    lastSyncVersion: projectSyncState.lastSyncVersion,
+    unimportedPaths: projectSyncState.unimportedPaths,
+    submodulePaths: projectSyncState.submodulePaths,
+  })
+  const { snapshot: localSnapshot, hashes: local, base } = policy
   const remote = defaultBranchHead === projectSyncState.lastSyncCommit
     ? base : await getGitBlobMap(token, repoFullName, defaultBranchHead)
+  preserveLocalFiles(remote, policy.preserved)
+  // Persist before advancing any baseline, including receive-only and no-op.
+  await SyncStateManager.updateProjectState(projectId, { unimportedPaths: policy.unimportedPaths })
 
   // Content, not history versions: comments, status changes, reverted edits,
   // and identical changes on both sides must not produce an empty commit.
   if (sameFiles(local, remote)) {
+    // An explicit no-op Sync can record provenance for existing imports too,
+    // without changing files or relying on materialized leaf files for pins.
+    if (projectSyncState.submodulePaths?.length) {
+      await saveDependencyMetadata(projectId, await prepareSubmodules(token, repoFullName, defaultBranchHead))
+    }
     await SyncStateManager.updateProjectState(projectId, {
       lastSyncVersion: currentVersion, lastSyncCommit: defaultBranchHead,
     })
@@ -258,7 +207,8 @@ async function resolveCleanSyncState(
     })
     const lastSyncVersion = await applySnapshot({
       token, userId, projectId, repoFullName, commit: defaultBranchHead,
-      hashes, contents, renames,
+      hashes: preserveLocalFiles(hashes, policy.preserved), contents, renames,
+      submodules: await prepareSubmodules(token, repoFullName, defaultBranchHead),
     })
     // The marker is the received Git snapshot, NOT a claim that the merged
     // local contents were published. Future Sync compares contents to this SHA.
@@ -277,6 +227,7 @@ async function resolveCleanSyncState(
       currentVersion,
       message,
       baseCommit: projectSyncState.lastSyncCommit,
+      policy,
     })
 
   if (!olBranchHead) {
@@ -300,6 +251,7 @@ async function resolveCleanSyncState(
   if (defaultBranchHead === projectSyncState.lastSyncCommit) {
     // Trying to FF
     try {
+      await assertPublishable(token, projectSyncState, defaultBranchHead)
       await api.updateBranch(token, repoFullName, defaultBranchName, olBranchHead)
 
       const lastSyncCommit = olBranchHead
@@ -318,13 +270,19 @@ async function resolveCleanSyncState(
     token,
     repoFullName,
     defaultBranchName,
-    olBranchHead
+    olBranchHead,
+    {
+      remoteHead: defaultBranchHead,
+      beforePublish: async commit => {
+        await preflightMergedSubmodules(token, repoFullName, commit, projectId, currentVersion, projectSyncState)
+        await assertPublishable(token, projectSyncState, defaultBranchHead)
+      },
+    }
   )
 
   if (conflict) {
     await SyncStateManager.updateProjectState(projectId, {
       mergeStatus: 'conflict',
-      lastSyncCommit: defaultBranchHead,
       unmergedBranchName: tempBranchName,
       unmergedBranchHead: olBranchHead,
       conflictVersion: currentVersion,
@@ -345,368 +303,28 @@ async function resolveCleanSyncState(
   }
 }
 
-// ----------- conflict flow
-async function resolveConflictSyncState(
-  token,
-  userId,
-  projectSyncState,
-  currentVersion,
-  defaultBranchHead
-) {
-  const { projectId, repoFullName, defaultBranchName, conflictVersion } = projectSyncState
-
-  // No OL changes after manual conflict resolving: pull GH changes only
-  if (currentVersion === conflictVersion) {
-    const lastSyncCommit = defaultBranchHead
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-
-    await SyncStateManager.updateProjectState(projectId, {
-      mergeStatus: 'clean',
-      lastSyncVersion,
-      lastSyncCommit,
-      conflictVersion: null,
-      unmergedBranchName: null,
-      unmergedBranchHead: null
-    })
-    return null
-  }
-
-  // OL was changed after manual conflict resolution: need to merge
-  const prevOlBranchHead = projectSyncState.unmergedBranchHead
-
-  const newOlBranchHead = await exportChangesToGit({
-    token,
-    projectId,
-    repoFullName,
-    lastSyncVersion: conflictVersion,
-    currentVersion,
-    message: '[Updates in Overleaf during conflict resolution]',
-    baseCommit: prevOlBranchHead,
-  })
-
-  // Are there really were changes? (e.g.: file created, then removedi: no changes)
-  if (!newOlBranchHead) {
-    // nothing to push to GH
-    const lastSyncCommit = defaultBranchHead
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-
-    await SyncStateManager.updateProjectState(projectId, {
-      mergeStatus: 'clean',
-      lastSyncVersion,
-      lastSyncCommit,
-      conflictVersion: null,
-      unmergedBranchName: null,
-      unmergedBranchHead: null
-    })
-    return null
-  }
-
-  // merge
-  const { mergeCommit, tempBranchName, conflict } = await mergeWithTempBranch(
-    token,
-    repoFullName,
-    defaultBranchName,
-    newOlBranchHead,
-  )
-
-  if (conflict) {
-    // conflict must be resolved manually
-    await SyncStateManager.updateProjectState(projectId, {
-      mergeStatus: 'conflict',
-      lastSyncCommit: defaultBranchHead,
-      unmergedBranchName: tempBranchName,
-      unmergedBranchHead: newOlBranchHead,
-      conflictVersion: currentVersion,
-    })
-    return tempBranchName
-  } else {
-    // merge succeeded
-    const lastSyncCommit = mergeCommit
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-    await SyncStateManager.updateProjectState(projectId, {
-      mergeStatus: 'clean',
-      lastSyncVersion,
-      lastSyncCommit,
-      conflictVersion: null,
-      unmergedBranchName: null,
-      unmergedBranchHead: null
-    })
-    return null
-  }
-}
-
-// ----------- detached flow
-// GH repo was force pushed, lastSybc commit possibly anavailable
-async function resolveDetachedSyncState(
-  token,
-  userId,
-  projectSyncState,
-  currentVersion,
-  defaultBranchHead,
-  message,
-) {
-  const { projectId, repoFullName, defaultBranchName } = projectSyncState
-
-  // No changes in OL: re-anchor
-  if (currentVersion === projectSyncState.lastSyncVersion) {
-    const lastSyncCommit = defaultBranchHead
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-    await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'clean', lastSyncVersion, lastSyncCommit })
-    return null
-  }
-
-  // Need to compare lastSync OL version (base), current OL version (local) and GH version (remote)
-  const baseSnapshot = await HistoryManager.getProjectSnapshot(projectId, projectSyncState.lastSyncVersion)
-  const localSnapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const remoteBlobMap = await getGitBlobMap(token, repoFullName, defaultBranchHead)
-
-  const {
-    cleanLocalEntries,
-    conflictRemoteEntries,
-    conflictLocalEntries,
-    conflictBaseEntries,
-    hasConflicts,
-    hasChanges
-  } = await buildDetachedSyncPlan({
-    token,
-    repoFullName,
-    projectId,
-    currentVersion,
-    baseSnapshot,
-    localSnapshot,
-    remoteBlobMap,
-  })
-
-  // were any changes introduced in GH?
-  if (!hasChanges) {
-    await SyncStateManager.updateProjectState(projectId, {
-       mergeStatus: 'clean',
-       lastSyncVersion: currentVersion,
-       lastSyncCommit: defaultBranchHead
-    })
-    return null
-  }
-
-  if (!hasConflicts) {
-    let lastSyncCommit = defaultBranchHead
-    if (cleanLocalEntries.length !== 0) {
-      lastSyncCommit = await createCommitFromEntries({
-        token,
-        repoFullName,
-        parentCommit: defaultBranchHead,
-        entries: cleanLocalEntries,
-        message,
-      })
-      await api.updateBranch(token, repoFullName, defaultBranchName, lastSyncCommit)
-    }
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-    await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'clean', lastSyncVersion, lastSyncCommit })
-    return null
-  }
-
-  // Resolve potential conflict.
-  // Build synthetic merge topology:
-  //
-  //              GH
-  //             /
-  // H --- B ---
-  //             \
-  //              OL
-  //
-  // merge(GH <- OL)
-  //
-  // B: conflicted files are restored to lastSyncVersion (merge base)
-  // GH: in conflicted files remote changes after lastSyncVersion are replayed
-  // OL: all changes done in Overleaf after lastSyncVersion are applied
-
-  // Blobs referenced in conflictBaseEntries in theory could be lost, but for GitHub,
-  // GitLab and Gitea, blobs from historical commits are normally retained for a
-  // very long time so the practical probability of failure is likely close to zero.
-  // TODO: anyway, if error is thrown by api.createTree, upload all blobs
-  // referenced in conflictBaseEntries and try again
-
-  // H --- B
-  const baseCommit = await createCommitFromEntries({
-    token,
-    repoFullName,
-    parentCommit: defaultBranchHead,
-    entries: conflictBaseEntries,
-    message: '[Overleaf GitSync conflict resolution: restore last sync]',
-  })
-
-  // H --- B --- GH
-  const remoteChangesCommit = await createCommitFromEntries({
-    token,
-    repoFullName,
-    parentCommit: baseCommit,
-    entries: conflictRemoteEntries,
-    message: '[Overleaf GitSync conflict resolution: replay repo changes]',
-  })
-
-  // H --- B --- OL
-  const olChangesCommit = await createCommitFromEntries({
-    token,
-    repoFullName,
-    parentCommit: baseCommit,
-    entries: [...cleanLocalEntries, ...conflictLocalEntries],
-    message,
-  })
-
-  // default branch: --- H --- B --- GH
-  await api.updateBranch(
-    token,
-    repoFullName,
-    defaultBranchName,
-    remoteChangesCommit
-  )
-
-  // temp branch: --- H --- B --- OL
-  // merge: default <- temp (GH <- OL)
-  const { mergeCommit, tempBranchName, conflict } = await mergeWithTempBranch(
-    token,
-    repoFullName,
-    defaultBranchName,
-    olChangesCommit
-  )
-
-  // auto-merge succeeded, conflicts in editable files were resolved?
-  if (!conflict) {
-    const lastSyncCommit = mergeCommit
-    const lastSyncVersion = await applyGitSnapshotToProject({
-      token,
-      userId,
-      projectId,
-      repoFullName,
-      lastSyncCommit,
-    })
-    await SyncStateManager.updateProjectState(projectId, { mergeStatus: 'clean', lastSyncVersion, lastSyncCommit })
-    return null
-  }
-
-  // merge failed: must manually resolve conflicts
-  await SyncStateManager.updateProjectState(projectId, {
-    mergeStatus: 'conflict',
-    lastSyncCommit: remoteChangesCommit,
-    unmergedBranchName: tempBranchName,
-    unmergedBranchHead: olChangesCommit,
-    conflictVersion: currentVersion,
-  })
-  return tempBranchName
-}
-
 // ----------- Helpers
 export async function applyGitSnapshotToProject({ token, userId, projectId, repoFullName, lastSyncCommit, fromCommit }) {
   const { getRenames, applySnapshot } = await import('./ProjectSnapshotApplier.mjs')
+  const state = await SyncStateManager.getProjectState(projectId)
   if (!fromCommit) {
-    const state = await SyncStateManager.getProjectState(projectId)
     fromCommit = state?.unmergedBranchHead || state?.lastSyncCommit
   }
+  const currentVersion = await HistoryManager.latestVersion(projectId)
+  const policy = await loadFilePolicy({
+    token, projectId, repoFullName, currentVersion, baseCommit: fromCommit,
+    lastSyncVersion: state.lastSyncVersion, unimportedPaths: state.unimportedPaths,
+    submodulePaths: state.submodulePaths,
+  })
   const hashes = await getGitBlobMap(token, repoFullName, lastSyncCommit)
+  const submodules = await prepareSubmodules(token, repoFullName, lastSyncCommit)
+  assertNoSubmoduleCollision(policy.snapshot, state.submodulePaths || [], submodules.roots)
   const renames = await getRenames(token, repoFullName, fromCommit, lastSyncCommit)
-  return applySnapshot({ token, userId, projectId, repoFullName, commit: lastSyncCommit, hashes, renames })
-}
-
-async function buildDetachedSyncPlan({
-  token,
-  repoFullName,
-  projectId,
-  currentVersion,
-  baseSnapshot,
-  localSnapshot,
-  remoteBlobMap
-}) {
-  const cleanLocalEntries = []
-  const conflictRemoteEntries = []
-  const conflictLocalEntries = []
-  const conflictBaseEntries = []
-
-  let hasConflicts = false
-  let hasChanges = false
-
-  const allPaths = new Set([
-    ...Object.keys(baseSnapshot || {}),
-    ...Object.keys(localSnapshot || {}),
-    ...Object.keys(remoteBlobMap || {}),
-  ])
-
-  for (const path of allPaths) {
-    const baseHash = getEntryHash(baseSnapshot[path])
-    const localHash = getEntryHash(localSnapshot[path])
-    const remoteHash = remoteBlobMap[path] || null
-
-    // currentVesion of the file is not known to git server, uploading blob
-    if (localHash && localHash !== baseHash && localHash !== remoteHash) {
-      let buffer
-      if (localSnapshot[path].data?.content) {
-        buffer = Buffer.from(localSnapshot[path].data.content, 'utf8').toString('base64')
-      } else {
-        buffer = await HistoryManager.getProjectFileBuffer(projectId, currentVersion, path)
-      }
-      const sha = await api.uploadBlob(token, repoFullName, buffer)
-      // assert sha !== localHash
-    }
-
-    // OL == GH, do nothing
-    if (localHash === remoteHash) continue
-
-    if (baseHash === remoteHash) {
-      // changed in OL
-      hasChanges = true
-      cleanLocalEntries.push({ path, sha: localHash })
-      continue
-    }
-
-    if (baseHash === localHash) {
-      // changed in GH
-      hasChanges = true
-      continue
-    }
-    // conflict: changed both in GH and OL
-    hasChanges = true
-    hasConflicts = true
-
-    conflictRemoteEntries.push({ path, sha: remoteHash })
-    conflictLocalEntries.push({ path, sha: localHash})
-    conflictBaseEntries.push({ path, sha: baseHash })
-  }
-  return {
-    cleanLocalEntries,
-    conflictRemoteEntries,
-    conflictLocalEntries,
-    conflictBaseEntries,
-    hasConflicts,
-    hasChanges,
-  }
+  return applySnapshot({
+    token, userId, projectId, repoFullName, commit: lastSyncCommit,
+    hashes: preserveLocalFiles(hashes, policy.preserved), renames,
+    submodules,
+  })
 }
 
 async function createCommitFromEntries({
@@ -729,7 +347,8 @@ async function mergeWithTempBranch(
   token,
   repoFullName,
   branchName,
-  updateCommit
+  updateCommit,
+  preflight
 ) {
   const tempBranchName = generateBranchName()
 
@@ -741,8 +360,12 @@ async function mergeWithTempBranch(
   )
 
   try {
-    const mergeCommit =
-      await api.mergeBranch(token, repoFullName, branchName, tempBranchName)
+    // Merge the pinned remote head into our temporary branch first. Validate
+    // the resulting dependency graph before advancing the user's branch.
+    // A concurrent remote update is rejected by the non-force ref update.
+    const mergeCommit = (await api.mergeBranch(token, repoFullName, tempBranchName, preflight.remoteHead)) || updateCommit
+    await preflight.beforePublish(mergeCommit)
+    await api.updateBranch(token, repoFullName, branchName, mergeCommit)
 
     try {
       await api.deleteBranch(token, repoFullName, tempBranchName)
@@ -760,6 +383,14 @@ async function mergeWithTempBranch(
   }
 }
 
+async function preflightMergedSubmodules(token, repoFullName, commit, projectId, version, state) {
+  const plan = await prepareSubmodules(token, repoFullName, commit)
+  if (plan.roots.length) {
+    const snapshot = await HistoryManager.getProjectSnapshot(projectId, version)
+    assertNoSubmoduleCollision(snapshot, state.submodulePaths || [], plan.roots)
+  }
+}
+
 async function exportChangesToGit({
   token,
   projectId,
@@ -768,10 +399,18 @@ async function exportChangesToGit({
   currentVersion,
   message,
   baseCommit,
+  policy,
 }) {
-  const snapshot = await HistoryManager.getProjectSnapshot(projectId, currentVersion)
-  const local = snapshotHashes(snapshot)
-  const base = await getGitBlobMap(token, repoFullName, baseCommit)
+  if (!policy) {
+    const state = await SyncStateManager.getProjectState(projectId)
+    policy = await loadFilePolicy({
+      token, projectId, repoFullName, baseCommit, currentVersion, lastSyncVersion,
+      unimportedPaths: state.unimportedPaths,
+      submodulePaths: state.submodulePaths,
+    })
+    await SyncStateManager.updateProjectState(projectId, { unimportedPaths: policy.unimportedPaths })
+  }
+  const { snapshot, hashes: local, base } = policy
   const deletePaths = new Set(Object.keys(base).filter(path => !(path in local)))
   const upsertPaths = new Set(Object.keys(local).filter(path => local[path] !== base[path]))
 
@@ -806,24 +445,5 @@ async function exportChangesToGit({
 function generateBranchName() {
   const d = new Date()
   const pad = n => `${n}`.padStart(2, '0')
-  return `overleaf-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
-}
-
-async function getGitBlobMap(token, repoFullName, commit) {
-  const blobEntries = await api.listBlobsAtCommit(token, repoFullName, commit)
-  return Object.fromEntries(
-    blobEntries.map(({ path, sha }) => [path, sha])
-  )
-}
-
-async function readSnapshotFile(projectId, version, path, entry) {
-  if (typeof entry?.data?.content === 'string') return Buffer.from(entry.data.content, 'utf8')
-  return Buffer.from(await HistoryManager.getProjectFileBuffer(projectId, version, path), 'base64')
-}
-
-async function readGitFile(token, repoFullName, commit, path) {
-  const stream = await api.getBlobStream(token, repoFullName, commit, path)
-  const chunks = []
-  for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-  return Buffer.concat(chunks)
+  return `overleaf-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}-${randomUUID().slice(0, 8)}`
 }

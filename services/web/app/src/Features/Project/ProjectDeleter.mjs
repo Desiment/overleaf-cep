@@ -23,6 +23,8 @@ import HistoryManager from '../History/HistoryManager.mjs'
 import ChatApiHandler from '../Chat/ChatApiHandler.mjs'
 import { promiseMapWithLimit } from '@overleaf/promise-utils'
 import { DeletedProjectReasons } from './DeletedProjectReasons.mjs'
+import { lifecycleFor } from './ProjectLifecycleContext.mjs'
+import { SHARED_PROJECT_FIELDS } from './ProjectGroupHandler.mjs'
 
 const PROJECT_EXPIRATION_BATCH_SIZE = 10000
 
@@ -80,7 +82,7 @@ async function unmarkAsDeletedByExternalSource(projectId) {
 }
 
 async function deleteUsersProjects(userId, options = {}) {
-  const projects = await Project.find({ owner_ref: userId }).exec()
+  const projects = await Project.find({ owner_ref: userId, githubSyncRootProjectId: { $exists: false } }).exec()
   logger.info(
     { userId, projectCount: projects.length },
     'found user projects to delete'
@@ -194,18 +196,23 @@ async function deleteProject(projectId, options = {}) {
       throw new Errors.NotFoundError('project not found')
     }
 
-    // Until group lifecycle is implemented, unlink a single-branch connection
-    // first. Never delete an authority or internal branch independently.
+    // Ordinary deletion of any grouped branch deletes the whole logical
+    // project. Only the server's scoped lifecycle operation may delete members.
     const syncState = await db.githubSyncProjectStates.findOne(
       {
         projectId: new ObjectId(projectId.toString()),
       },
-      { projection: { groupId: 1 } }
+      { projection: { groupId: 1, submodulePaths: 1 } }
     )
-    if (project.githubSyncRootProjectId || syncState?.groupId) {
+    const lifecycle = lifecycleFor(projectId)
+    if (syncState?.groupId && !lifecycle) {
+      const { deleteGroup } = await import('../../../../modules/github-sync/app/src/GroupLifecycle.mjs')
+      return await deleteGroup(projectId, syncState.groupId, options)
+    }
+    if (project.githubSyncRootProjectId && !lifecycle) {
       throw Object.assign(
         new Error(
-          'Unlink the GitHub project before deleting it; multi-branch deletion is not supported yet'
+          'The GitHub branch has no valid group; independent deletion is refused'
         ),
         { status: 409 }
       )
@@ -263,19 +270,20 @@ async function deleteProject(projectId, options = {}) {
     }
 
 
+    const access = lifecycle?.access || project
     const deleterData = {
-      deletedAt: new Date(),
+      deletedAt: lifecycle?.deletedAt || new Date(),
       deleterId:
         options.deleterUser != null ? options.deleterUser._id : undefined,
       deleterIpAddress: options.ipAddress,
       deletedReason: options.deletedReason,
       deletedProjectId: project._id,
-      deletedProjectOwnerId: project.owner_ref,
-      deletedProjectCollaboratorIds: project.collaberator_refs,
-      deletedProjectReadOnlyIds: project.readOnly_refs,
-      deletedProjectReviewerIds: project.reviewer_refs,
+      deletedProjectOwnerId: access.owner_ref,
+      deletedProjectCollaboratorIds: access.collaberator_refs,
+      deletedProjectReadOnlyIds: access.readOnly_refs,
+      deletedProjectReviewerIds: access.reviewer_refs,
       deletedProjectReadWriteTokenAccessIds:
-        project.tokenAccessReadAndWrite_refs,
+        access.tokenAccessReadAndWrite_refs,
       deletedProjectOverleafId: project.overleaf
         ? project.overleaf.id
         : undefined,
@@ -283,9 +291,9 @@ async function deleteProject(projectId, options = {}) {
         project.overleaf && project.overleaf.history
           ? project.overleaf.history.id
           : undefined,
-      deletedProjectReadOnlyTokenAccessIds: project.tokenAccessReadOnly_refs,
-      deletedProjectReadWriteToken: project.tokens.readAndWrite,
-      deletedProjectReadOnlyToken: project.tokens.readOnly,
+      deletedProjectReadOnlyTokenAccessIds: access.tokenAccessReadOnly_refs,
+      deletedProjectReadWriteToken: access.tokens.readAndWrite,
+      deletedProjectReadOnlyToken: access.tokens.readOnly,
       deletedProjectLastUpdatedAt: project.lastUpdated,
     }
 
@@ -293,9 +301,24 @@ async function deleteProject(projectId, options = {}) {
       deleterData[key] === undefined ? delete deleterData[key] : ''
     )
 
+    let snapshot = project
+    if (lifecycle?.standalone) {
+      snapshot = project.toObject()
+      delete snapshot.githubSyncRootProjectId
+      snapshot.readOnlyDependencyPaths = syncState?.submodulePaths || snapshot.readOnlyDependencyPaths || []
+      for (const field of SHARED_PROJECT_FIELDS.filter(field => field !== 'tokens')) {
+        delete snapshot[field]
+        if (Object.hasOwn(access, field)) snapshot[field] = access[field]
+      }
+      if (lifecycle.replacementTokens) snapshot.tokens = lifecycle.replacementTokens
+    }
     await DeletedProject.updateOne(
       { 'deleterData.deletedProjectId': projectId },
-      { project, deleterData },
+      {
+        project: snapshot, deleterData,
+        ...(lifecycle?.recovery ? { githubSyncGroup: lifecycle.recovery } : {}),
+        ...(lifecycle?.standalone ? { githubSyncGroup: null } : {}),
+      },
       { upsert: true }
     )
 
@@ -324,6 +347,11 @@ async function undeleteProject(projectId, options = {}) {
 
   if (!deletedProject.project) {
     throw new Errors.NotFoundError('project_too_old_to_restore')
+  }
+
+  if (deletedProject.githubSyncGroup && !lifecycleFor(projectId)) {
+    const { restoreGroup } = await import('../../../../modules/github-sync/app/src/GroupLifecycle.mjs')
+    return restoreGroup(deletedProject.githubSyncGroup, options)
   }
 
   const restored = new Project(deletedProject.project)
@@ -395,6 +423,10 @@ async function expireDeletedProject(projectId) {
       )
       return
     }
+    if (deletedProject.githubSyncGroup && !lifecycleFor(projectId)) {
+      const { expireGroup } = await import('../../../../modules/github-sync/app/src/GroupLifecycle.mjs')
+      return await expireGroup(deletedProject.githubSyncGroup)
+    }
     const userId = deletedProject.deleterData?.deletedProjectOwnerId?.toString()
     const historyId =
       deletedProject.project.overleaf &&
@@ -426,6 +458,7 @@ async function expireDeletedProject(projectId) {
         $set: {
           'deleterData.deleterIpAddress': null,
           project: null,
+          ...(deletedProject.githubSyncGroup ? { githubSyncGroup: null } : {}),
         },
       }
     ).exec()

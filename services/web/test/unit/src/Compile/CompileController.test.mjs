@@ -175,6 +175,9 @@ describe('CompileController', function () {
     )
 
     ctx.CompileController = (await import(modulePath)).default
+    // The test bootstrap resets modules before each test; use the controller's
+    // current error constructor rather than a stale top-level import.
+    ctx.BuildScenarioError = (await import('../../../../app/src/Features/Compile/BuildScenarioError.mjs')).BuildScenarioError
     ctx.projectId = 'abc123def456abc123def456'
     ctx.build_id = '18fbe9e7564-30dcb2f71250c690'
     ctx.next = sinon.stub().callsFake(err => {
@@ -207,6 +210,35 @@ describe('CompileController', function () {
         outputUrlPrefix: undefined,
         buildId: ctx.build_id,
       })
+    })
+
+    it('passes only the scenario intent, never a browser-supplied script or another user identity', async ctx => {
+      ctx.req.body = { useBuildScenario: true, build: { script: 'untrusted request text' }, userId: 'b'.repeat(24) }
+      await ctx.CompileController.compile(ctx.req, ctx.res, ctx.next)
+      const [projectId, userId, options] = ctx.CompileManager.promises.compile.firstCall.args
+      expect(projectId).to.equal(ctx.projectId)
+      expect(userId).to.equal(ctx.user_id)
+      expect(options.useBuildScenario).to.equal(true)
+      expect(options).not.to.have.property('build')
+      expect(options).not.to.have.property('userId')
+    })
+
+    it('returns a scenario-selection conflict without falling through to a generic server error', async ctx => {
+      ctx.req.body = { useBuildScenario: true }
+      ctx.CompileManager.promises.compile.rejects(new ctx.BuildScenarioError(409, 'Choose another scenario'))
+      await ctx.CompileController.compile(ctx.req, ctx.res, ctx.next)
+      expect(ctx.res.statusCode).to.equal(409)
+      expect(JSON.parse(ctx.res.body)).to.deep.equal({ message: 'Choose another scenario' })
+    })
+
+    it('includes snapshot warnings in the ordinary compile response', async ctx => {
+      ctx.CompileManager.promises.compile.resolves({ status: 'success', outputFiles: ctx.outputFiles, warnings: ['synctex-missing'], snapshotBuild: true })
+      await ctx.CompileController.compile(ctx.req, ctx.res, ctx.next)
+      const result = JSON.parse(ctx.res.body)
+      expect(result.status).to.equal('success')
+      expect(result.warnings).to.deep.equal(['synctex-missing'])
+      expect(result.snapshotBuild).to.equal(true)
+      expect(result.outputFiles).to.deep.equal(ctx.outputFiles)
     })
 
     describe('pdfDownloadDomain', function () {
@@ -1032,6 +1064,12 @@ describe('CompileController', function () {
   })
 
   describe('proxySyncCode', function () {
+    it('forwards snapshot build identity for source-to-PDF navigation', async ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileManager.promises.syncTeX.resetHistory()
+      await ctx.CompileController.proxySyncCode(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.promises.syncTeX.firstCall.args[2].validatedOptions.snapshotBuild).to.equal('true')
+    })
     let file, line, column, imageName, editorId, buildId, clsiServerId
 
     beforeEach(async function (ctx) {
@@ -1130,6 +1168,12 @@ describe('CompileController', function () {
   })
 
   describe('proxySyncPdf', function () {
+    it('forwards snapshot build identity for PDF-to-source navigation', async ctx => {
+      ctx.req.query = { ...ctx.req.query, snapshotBuild: 'true' }
+      ctx.CompileManager.promises.syncTeX.resetHistory()
+      await ctx.CompileController.proxySyncPdf(ctx.req, ctx.res, ctx.next)
+      expect(ctx.CompileManager.promises.syncTeX.firstCall.args[2].validatedOptions.snapshotBuild).to.equal('true')
+    })
     let page, h, v, imageName, editorId, buildId, clsiServerId
 
     beforeEach(async function (ctx) {

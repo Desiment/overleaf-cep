@@ -89,6 +89,7 @@ export interface Meta {
   'ol-canUseClsiCache': boolean
   'ol-canUseFlexibleLicensing': boolean
   'ol-canUsePng2Pdf': boolean
+  'ol-enableSnapshotBuilds': boolean
 
   // dynamic keys based on permissions
   'ol-cannot-add-secondary-email': boolean

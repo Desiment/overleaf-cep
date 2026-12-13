@@ -98,7 +98,7 @@ export const PermissionsProvider: React.FC<React.PropsWithChildren> = ({
   const { permissionsLevel } = useIdeReactContext()
   const hasViewerPermissions = useViewerPermissions()
   const anonymous = getMeta('ol-anonymous')
-  const { features } = useProjectContext()
+  const { features, project } = useProjectContext()
 
   useEffect(() => {
     let activePermissionsMap
@@ -111,13 +111,17 @@ export const PermissionsProvider: React.FC<React.PropsWithChildren> = ({
     } else {
       activePermissionsMap = permissionsMap
     }
-    setPermissions(activePermissionsMap[permissionsLevel])
+    setPermissions(project?.githubSyncProtected || project?.githubSyncUnavailable
+      ? { ...permissionsMap.readOnly, comment: false }
+      : activePermissionsMap[permissionsLevel])
   }, [
     anonymous,
     permissionsLevel,
     setPermissions,
     hasViewerPermissions,
     features.trackChanges,
+    project?.githubSyncProtected,
+    project?.githubSyncUnavailable,
   ])
 
   useEffect(() => {
