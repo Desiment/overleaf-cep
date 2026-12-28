@@ -44,6 +44,10 @@ describe('ProjectDetailsHandler', function () {
         }),
       },
     }
+    ctx.getRootProjectId = vi.fn(async projectId => projectId)
+    vi.doMock('../../../../app/src/Features/Project/ProjectGroupHandler.mjs', () => ({
+      default: { getRootProjectId: ctx.getRootProjectId },
+    }))
     ctx.ProjectModelUpdateQuery = {
       exec: sinon.stub().resolves(),
     }
@@ -196,6 +200,32 @@ describe('ProjectDetailsHandler', function () {
       )
     })
 
+    it('renames the logical project when called from an internal branch', async ctx => {
+      const branchId = new ObjectId()
+      ctx.getRootProjectId.mockResolvedValue(ctx.project._id)
+      await ctx.handler.promises.renameProject(branchId, ctx.newName)
+      expect(ctx.getRootProjectId).toHaveBeenCalledWith(branchId)
+      expect(ctx.ProjectGetter.promises.getProject).to.have.been.calledWith(
+        ctx.project._id, { name: true }
+      )
+      expect(ctx.ProjectModel.updateOne).to.have.been.calledOnceWith(
+        { _id: ctx.project._id }, { name: ctx.newName }
+      )
+      expect(ctx.TpdsUpdateSender.promises.moveEntity).to.have.been.calledWith({
+        projectId: ctx.project._id,
+        projectName: ctx.project.name,
+        newProjectName: ctx.newName,
+      })
+    })
+
+    it('does not rename the branch if resolving its root fails', async ctx => {
+      ctx.getRootProjectId.mockRejectedValue(new Error('root project missing'))
+      await expect(ctx.handler.promises.renameProject(ctx.project._id, ctx.newName))
+        .to.be.rejectedWith('root project missing')
+      expect(ctx.ProjectModel.updateOne).not.to.have.been.called
+      expect(ctx.TpdsUpdateSender.promises.moveEntity).not.to.have.been.called
+    })
+
     it('should tell the TpdsUpdateSender', async function (ctx) {
       await ctx.handler.promises.renameProject(ctx.project._id, ctx.newName)
       expect(ctx.TpdsUpdateSender.promises.moveEntity).to.have.been.calledWith({
@@ -210,6 +240,7 @@ describe('ProjectDetailsHandler', function () {
         .rejected
       expect(ctx.TpdsUpdateSender.promises.moveEntity).not.to.have.been.called
       expect(ctx.ProjectModel.updateOne).not.to.have.been.called
+      expect(ctx.getRootProjectId).not.toHaveBeenCalled()
     })
 
     it('should trim whitespace around name', async function (ctx) {

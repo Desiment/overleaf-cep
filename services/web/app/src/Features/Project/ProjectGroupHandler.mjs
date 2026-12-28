@@ -4,6 +4,8 @@ import Errors from '../Errors/Errors.js'
 // Only these fields are shared. Never overlay document IDs, the file tree,
 // history, discussions, rootDoc_id, or a branch's sync state.
 export const SHARED_PROJECT_FIELDS = [
+  // Internal branch imports may have ZIP-import uniqueness suffixes.
+  'name',
   'owner_ref',
   'collaberator_refs',
   'readOnly_refs',
