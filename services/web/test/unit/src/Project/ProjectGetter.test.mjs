@@ -124,6 +124,7 @@ describe('ProjectGetter', function () {
       const branch = {
         _id: ctx.project._id,
         githubSyncRootProjectId: rootId,
+        name: 'Paper (1)',
         collaberator_refs: ['stale'],
         rootDoc_id: 'branch-doc',
         rootFolder: [{ name: 'branch-files' }],
@@ -131,6 +132,7 @@ describe('ProjectGetter', function () {
       }
       let root = {
         _id: rootId,
+        name: 'Paper',
         owner_ref: ctx.userId,
         collaberator_refs: ['member'],
         compiler: 'xelatex',
@@ -143,6 +145,7 @@ describe('ProjectGetter', function () {
         ctx.projectIdStr
       )
       expect(loaded).toMatchObject({
+        name: 'Paper',
         compiler: 'xelatex',
         spellCheckLanguage: 'ru',
         collaberator_refs: ['member'],
@@ -151,12 +154,56 @@ describe('ProjectGetter', function () {
         overleaf: branch.overleaf,
       })
       expect(loaded._id.toString()).toBe(ctx.projectIdStr)
-      root = { ...root, collaberator_refs: [] }
+      root = { ...root, name: 'Renamed paper', collaberator_refs: [] }
       expect(
         (await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr))
           .collaberator_refs
       ).toEqual([])
+      expect(
+        (await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr)).name
+      ).toBe('Renamed paper')
+      expect(branch.name).toBe('Paper (1)')
       expect(branch.collaberator_refs).toEqual(['stale'])
+    })
+
+    it('uses the exact root name for a name-only branch read, including a real numeric suffix', async ctx => {
+      const rootId = new ObjectId()
+      ctx.db.projects.findOne.onFirstCall().resolves({
+        _id: ctx.project._id,
+        githubSyncRootProjectId: rootId,
+        name: 'Paper (1) (1)',
+      })
+      ctx.db.projects.findOne.onSecondCall().resolves({ name: 'Paper (1)' })
+      const projection = { name: 1 }
+      const loaded = await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr, projection)
+      expect(loaded.name).toBe('Paper (1)')
+      expect(loaded).not.toHaveProperty('githubSyncRootProjectId')
+      expect(ctx.db.projects.findOne.firstCall.args[1].projection).toEqual({
+        name: 1, githubSyncRootProjectId: 1,
+      })
+      expect(ctx.db.projects.findOne.secondCall.args).toEqual([
+        { _id: rootId },
+        { projection: { name: 1, githubSyncRootProjectId: 1 } },
+      ])
+      expect(projection).toEqual({ name: 1 })
+    })
+
+    it('does not add the shared name when the projection excludes it', async ctx => {
+      ctx.db.projects.findOne.onFirstCall().resolves({
+        _id: ctx.project._id,
+        githubSyncRootProjectId: new ObjectId(),
+      })
+      ctx.db.projects.findOne.onSecondCall().resolves({ name: 'Paper' })
+      const loaded = await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr, { name: 0 })
+      expect(loaded).not.toHaveProperty('name')
+      expect(ctx.db.projects.findOne.secondCall.args[1].projection).not.toHaveProperty('name')
+    })
+
+    it('preserves a standalone project name without looking up another project', async ctx => {
+      ctx.project.name = 'Paper (1)'
+      const loaded = await ctx.ProjectGetter.promises.getProject(ctx.projectIdStr, { name: 1 })
+      expect(loaded.name).toBe('Paper (1)')
+      expect(ctx.db.projects.findOne.callCount).toBe(1)
     })
 
     it('removes stale branch access when the root field is absent', async ctx => {

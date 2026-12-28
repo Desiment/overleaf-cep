@@ -1,5 +1,6 @@
 import _ from 'lodash'
 import ProjectGetter from './ProjectGetter.mjs'
+import ProjectGroupHandler from './ProjectGroupHandler.mjs'
 import UserGetter from '../User/UserGetter.mjs'
 import { Project } from '../../models/Project.mjs'
 import logger from '@overleaf/logger'
@@ -100,6 +101,7 @@ async function setProjectDescription(projectId, description) {
 async function renameProject(projectId, newName) {
   newName = newName.trim()
   await validateProjectName(newName)
+  projectId = await ProjectGroupHandler.getRootProjectId(projectId)
   logger.debug({ projectId, newName }, 'renaming project')
   let project
   try {

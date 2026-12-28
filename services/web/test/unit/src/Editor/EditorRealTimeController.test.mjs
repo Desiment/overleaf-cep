@@ -94,6 +94,7 @@ describe('EditorRealTimeController', function () {
 
   it('fans out shared settings and membership events to every branch room', async ctx => {
     for (const event of [
+      'projectNameUpdated',
       'compilerUpdated',
       'spellCheckLanguageUpdated',
       'userRemovedFromProject',

@@ -1,12 +1,12 @@
-import { render, screen, cleanup, renderHook, act, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, renderHook, act, waitFor, fireEvent, within } from '@testing-library/react'
+import { useState } from 'react'
 import { expect } from 'chai'
 import fetchMock from 'fetch-mock'
 import sinon from 'sinon'
 import { handleLogFiles, handleOutputFiles } from '@/features/pdf-preview/util/output-files'
-import SnapshotBuildWarnings from '@/features/pdf-preview/components/snapshot-build-warnings'
-import PdfLogsEntries from '@/features/pdf-preview/components/pdf-logs-entries'
+import PdfPreviewPane from '@/features/pdf-preview/components/pdf-preview-pane'
 import { DetachCompileContext } from '@/shared/context/detach-compile-context'
-import type { CompileContext } from '@/shared/context/local-compile-context'
+import { useLocalCompileContext, type CompileContext } from '@/shared/context/local-compile-context'
 import type { CompileResponseData, PDFFile } from '@ol-types/compile'
 import { EditorProviders } from '../../../helpers/editor-providers'
 import useSynctex from '@/features/pdf-preview/hooks/use-synctex'
@@ -18,6 +18,24 @@ const response = (extra: Partial<CompileResponseData> = {}): CompileResponseData
   pdfCachingMinChunkSize: 0, validationProblems: {}, ...extra,
 })
 const files = (...names: string[]) => new Map(names.map(name => [name, file(name)]))
+
+function SnapshotPreview({ pdfFile, logEntries }: Pick<CompileContext, 'pdfFile' | 'logEntries'>) {
+  const context = useLocalCompileContext()
+  const [showLogs, setShowLogs] = useState(false)
+  return (
+    <DetachCompileContext.Provider value={{
+      ...context,
+      pdfFile,
+      logEntries,
+      pdfUrl: 'about:blank',
+      pdfViewer: 'native',
+      showLogs,
+      toggleLogs: () => setShowLogs(value => !value),
+    }}>
+      <PdfPreviewPane />
+    </DetachCompileContext.Provider>
+  )
+}
 // The Node frontend harness uses node-fetch streams; this utility consumes the
 // browser's Web Streams API. Supply browser-shaped response bodies in its tests.
 function mockStreams(streams: Record<string, string>) {
@@ -32,27 +50,54 @@ function mockStreams(streams: Record<string, string>) {
 }
 
 describe('snapshot build output UI', function () {
+  let previousCompileSettings: unknown
+  beforeEach(function () {
+    previousCompileSettings = window.metaAttributesCache.get('ol-compileSettings')
+    window.metaAttributesCache.set('ol-compileSettings', { compileTimeout: 240 })
+  })
+
   afterEach(function () {
     cleanup(); sinon.restore(); fetchMock.removeRoutes().clearHistory()
     window.metaAttributesCache.delete('ol-preventCompileOnLoad')
+    if (previousCompileSettings === undefined) window.metaAttributesCache.delete('ol-compileSettings')
+    else window.metaAttributesCache.set('ol-compileSettings', previousCompileSettings)
   })
 
-  it('keeps a successful PDF and displays a translated missing-SyncTeX warning without a TeX log', async function () {
-    const data = response({ warnings: ['synctex-missing', 'synctex-missing', 'unknown-warning'] })
-    const output = files('output.pdf')
-    const pdfFile = handleOutputFiles(output, 'project123', data)
-    const result = await handleLogFiles(output, data, new AbortController().signal)
-    expect(pdfFile?.synctexAvailable).to.equal(false)
-    expect(result.logEntries.errors).to.have.length(0)
-    expect(result.logEntries.warnings).to.have.length(1)
-    window.metaAttributesCache.set('ol-preventCompileOnLoad', true)
-    render(<EditorProviders><DetachCompileContext.Provider value={{ pdfFile, syncToEntry: () => {} } as unknown as CompileContext}>
-      <SnapshotBuildWarnings />
-      <PdfLogsEntries entries={result.logEntries.all} />
-    </DetachCompileContext.Provider></EditorProviders>)
-    expect(screen.getByRole('status').textContent).to.contain('The PDF was built successfully')
-    expect(screen.getAllByText(/Navigation between source and PDF is unavailable/)).to.have.length(2)
-  })
+  for (const [warning, message] of [
+    ['synctex-missing', /Navigation between source and PDF is unavailable/],
+    ['synctex-unavailable', /Navigation between source and PDF is unavailable/],
+    ['synctex-unmapped-inputs', /Some SyncTeX paths are ambiguous/],
+  ] as const) {
+    it(`shows ${warning} only in the normal warning logs, with a toolbar badge`, async function () {
+      const data = response({ warnings: [warning, warning, 'unknown-warning'] })
+      const output = warning === 'synctex-missing'
+        ? files('output.pdf') : files('output.pdf', 'output.synctex.gz')
+      const pdfFile = handleOutputFiles(output, 'project123', data)
+      const { logEntries } = await handleLogFiles(output, data, new AbortController().signal)
+      expect(pdfFile?.synctexAvailable).to.equal(warning === 'synctex-unmapped-inputs')
+      expect(logEntries.errors).to.have.length(0)
+      expect(logEntries.warnings).to.have.length(1)
+      window.metaAttributesCache.set('ol-preventCompileOnLoad', true)
+      const { container } = render(<EditorProviders><SnapshotPreview pdfFile={pdfFile} logEntries={logEntries} /></EditorProviders>)
+
+      const logs = container.querySelector('.new-logs-pane')!
+      expect(logs.classList.contains('hidden')).to.equal(true)
+      expect(screen.getAllByText(message)).to.have.length(1)
+      expect(logs.contains(screen.getByText(message))).to.equal(true)
+      expect(screen.getByTitle('PDF Preview')).to.exist
+      const button = screen.getByRole('button', { name: 'View logs' })
+      expect(within(button).getByText('1')).to.exist
+
+      fireEvent.click(button)
+      expect(logs.classList.contains('hidden')).to.equal(false)
+      fireEvent.click(screen.getByRole('tab', { name: /Warnings/ }))
+      expect(within(logs as HTMLElement).getByText(message)).to.exist
+      fireEvent.click(screen.getByRole('tab', { name: /Errors/ }))
+      expect(within(logs as HTMLElement).queryByText(message)).to.equal(null)
+      fireEvent.click(screen.getByRole('button', { name: 'Back to PDF' }))
+      expect(logs.classList.contains('hidden')).to.equal(true)
+    })
+  }
 
   it('retains stdout and stderr in the ordinary raw log when a custom build fails', async function () {
     mockStreams({
@@ -71,9 +116,6 @@ describe('snapshot build output UI', function () {
     for (const warning of ['synctex-unavailable', 'synctex-unmapped-inputs']) {
       const pdfFile = handleOutputFiles(files('output.pdf', 'output.synctex.gz'), 'project123', response({ warnings: [warning] }))
       expect(pdfFile?.synctexAvailable).to.equal(warning !== 'synctex-unavailable')
-      render(<DetachCompileContext.Provider value={{ pdfFile } as unknown as CompileContext}><SnapshotBuildWarnings /></DetachCompileContext.Provider>)
-      expect(screen.getByRole('status')).to.exist
-      cleanup()
     }
   })
 
@@ -85,8 +127,23 @@ describe('snapshot build output UI', function () {
     const result = await handleLogFiles(output, data, new AbortController().signal)
     expect(result.log).to.equal(null)
     expect(fetchMock.callHistory.calls()).to.have.length(0)
-    render(<DetachCompileContext.Provider value={{ pdfFile } as unknown as CompileContext}><SnapshotBuildWarnings /></DetachCompileContext.Provider>)
-    expect(screen.queryByRole('status')).to.equal(null)
+    expect(result.logEntries.warnings).to.have.length(0)
+  })
+
+  it('clears the warning badge after a new successful build without warnings', async function () {
+    const data = response({ warnings: ['synctex-unmapped-inputs'] })
+    const output = files('output.pdf', 'output.synctex.gz')
+    const pdfFile = handleOutputFiles(output, 'project123', data)
+    const { logEntries } = await handleLogFiles(output, data, new AbortController().signal)
+    window.metaAttributesCache.set('ol-preventCompileOnLoad', true)
+    const { rerender } = render(<EditorProviders><SnapshotPreview pdfFile={pdfFile} logEntries={logEntries} /></EditorProviders>)
+    expect(within(screen.getByRole('button', { name: 'View logs' })).getByText('1')).to.exist
+    const nextData = response()
+    const nextPdfFile = handleOutputFiles(output, 'project123', nextData)
+    const next = await handleLogFiles(output, nextData, new AbortController().signal)
+    rerender(<EditorProviders><SnapshotPreview pdfFile={nextPdfFile} logEntries={next.logEntries} /></EditorProviders>)
+    expect(screen.queryByText(/Some SyncTeX paths are ambiguous/)).to.equal(null)
+    expect(within(screen.getByRole('button', { name: 'View logs' })).queryByText('1')).to.equal(null)
   })
 
   it('limits displayed command output independently for each stream', async function () {

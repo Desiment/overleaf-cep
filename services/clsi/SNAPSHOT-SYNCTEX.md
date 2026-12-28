@@ -52,8 +52,9 @@ Legacy requests and archives without this marker retain the existing behavior.
 The PDF stores its own navigation availability and warnings in the browser's
 compile context, including detached-window state. A later failed build must not
 replace the displayed PDF's navigation state. Missing/unusable SyncTeX prevents
-navigation requests; a banner explains why. Warnings also appear in the normal
-log entries without requiring an `output.log`. Unknown warning codes are not
+navigation requests. Warnings appear only in the normal log entries and the
+toolbar warning count, without requiring an `output.log`. There is no separate
+banner over the PDF or change to the viewer layout. Unknown warning codes are not
 rendered as arbitrary messages. Command stdout/stderr are shown as plain text in
 the raw log, not interpreted as TeX diagnostics or HTML.
 

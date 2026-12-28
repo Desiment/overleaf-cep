@@ -25,6 +25,7 @@ const RND = crypto.randomBytes(4).toString('hex') // generate a random key for t
 let COUNT = 0
 
 const SHARED_EVENTS = new Set([
+  'projectNameUpdated',
   'compilerUpdated',
   'spellCheckLanguageUpdated',
   'project:membership:changed',
