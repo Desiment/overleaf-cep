@@ -7,7 +7,6 @@ import {
 } from '@/shared/components/ol/ol-modal'
 
 import { getJSON } from '@/infrastructure/fetch-json'
-import useAsync from '@/shared/hooks/use-async'
 import { debugConsole } from '@/utils/debugging'
 
 import GitSyncLoadingModal from './git-sync-loading-modal'
@@ -54,13 +53,8 @@ function GitSyncModal({
     null
   )
 
-  const { runAsync: runAsyncConn, setError: setErrorConn } = useAsync<boolean>()
-
-  const {
-    runAsync,
-    data: projectSyncState,
-    setError,
-  } = useAsync<ProjectSyncState>()
+  const [projectSyncState, setProjectSyncState] =
+    useState<ProjectSyncState | null>(null)
 
   useEffect(() => {
     if (!show) setSyncResult(null)
@@ -70,12 +64,16 @@ function GitSyncModal({
     if (!show) return
     if (modalStatus !== 'loading') return
 
-    const fetchProjectState = () => {
-      setError(null)
-      setErrorMessage('')
+    const controller = new AbortController()
+    const options = { signal: controller.signal, swallowAbortError: false }
+    setProjectSyncState(null)
+    setErrorMessage('')
 
-      runAsync(getJSON(`/project/${projectId}/github-sync/state`))
+    const fetchProjectState = () => {
+      getJSON<ProjectSyncState>(`/project/${projectId}/github-sync/state`, options)
         .then(pss => {
+          if (controller.signal.aborted) return
+          setProjectSyncState(pss)
           switch (pss.mergeStatus) {
             // pss.ownerEmail is set to the email address of the project owner
             // or null if the user is the project owner
@@ -107,17 +105,16 @@ function GitSyncModal({
           }
         })
         .catch(err => {
+          if (controller.signal.aborted) return
           debugConsole.error(err?.data?.message || err?.message || err)
           setErrorMessage(t('generic_something_went_wrong'))
         })
     }
 
     const fetchConnectionStatus = () => {
-      setErrorConn(null)
-      setErrorMessage('')
-
-      runAsyncConn(getJSON(`/user/github-sync/status`))
+      getJSON<boolean>('/user/github-sync/status', options)
         .then(isConnected => {
+          if (controller.signal.aborted) return
           if (!isConnected) {
             setModalStatus('need-auth')
             return
@@ -125,13 +122,17 @@ function GitSyncModal({
           fetchProjectState()
         })
         .catch(err => {
+          if (controller.signal.aborted) return
           debugConsole.error(err?.data?.message || err?.message || err)
           setErrorMessage(t('generic_something_went_wrong'))
         })
     }
 
     fetchConnectionStatus()
-  }, [show, modalStatus, projectId, runAsyncConn, runAsync, retry])
+    // Closing does not unmount this modal. Ignore late responses as well as
+    // aborting the requests, so an earlier opening cannot change current state.
+    return () => controller.abort()
+  }, [show, modalStatus, projectId, retry, setModalStatus, t])
 
   return (
     <OLModal

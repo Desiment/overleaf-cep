@@ -68,6 +68,126 @@ describe('GitHub integration controls', function () {
     return dialog
   }
 
+  async function closeIntegration(dialog: HTMLElement) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).to.equal(null))
+  }
+
+  const connectionUrl = '/user/github-sync/status'
+  const stateUrl = '/project/root/github-sync/state'
+
+  function requestCount(url: string) {
+    return get.getCalls().filter(call => call.args[0] === url).length
+  }
+
+  it('rechecks on reopening when an old disconnected response arrived while closed', async function () {
+    const old = Promise.withResolvers<boolean>()
+    get.withArgs(connectionUrl).onFirstCall().returns(old.promise)
+    get.withArgs(connectionUrl).onSecondCall().resolves(true)
+    render(<GitHubSyncCard />)
+    await closeIntegration(await openIntegration())
+    await act(async () => old.resolve(false))
+
+    const dialog = await openIntegration()
+    await within(dialog).findByRole('link', { name: 'owner/paper' })
+    expect(requestCount(connectionUrl)).to.equal(2)
+    expect(within(dialog).queryByRole('button', { name: 'Link to your GitHub account' })).to.equal(null)
+  })
+
+  it('does not fetch project state when a connection check succeeds after closing', async function () {
+    const old = Promise.withResolvers<boolean>()
+    get.withArgs(connectionUrl).returns(old.promise)
+    render(<GitHubSyncCard />)
+    await closeIntegration(await openIntegration())
+    await act(async () => old.resolve(true))
+    expect(requestCount(stateUrl)).to.equal(0)
+  })
+
+  it('ignores a disconnected response from an earlier opening while the new check is pending', async function () {
+    const old = Promise.withResolvers<boolean>()
+    const current = Promise.withResolvers<boolean>()
+    get.withArgs(connectionUrl).onFirstCall().returns(old.promise)
+    get.withArgs(connectionUrl).onSecondCall().returns(current.promise)
+    render(<GitHubSyncCard />)
+    await closeIntegration(await openIntegration())
+    const dialog = await openIntegration()
+    await act(async () => old.resolve(false))
+    expect(within(dialog).queryByRole('button', { name: 'Link to your GitHub account' })).to.equal(null)
+    await act(async () => current.resolve(true))
+    await within(dialog).findByRole('link', { name: 'owner/paper' })
+  })
+
+  for (const url of [connectionUrl, stateUrl]) {
+    it(`ignores an old ${url} error after reopening`, async function () {
+      const old = Promise.withResolvers<unknown>()
+      const current = Promise.withResolvers<unknown>()
+      get.withArgs(url).onFirstCall().returns(old.promise)
+      get.withArgs(url).onSecondCall().returns(current.promise)
+      render(<GitHubSyncCard />)
+      const first = await openIntegration()
+      await waitFor(() => expect(requestCount(url)).to.equal(1))
+      await closeIntegration(first)
+      const dialog = await openIntegration()
+      await waitFor(() => expect(requestCount(url)).to.equal(2))
+      await act(async () => old.reject(new Error('Old request failed')))
+      expect(within(dialog).queryByRole('alert')).to.equal(null)
+      await act(async () => current.resolve(url === connectionUrl ? true : {
+        mergeStatus: 'clean', repoFullName: 'owner/paper', defaultBranchName: 'main', canPush: true,
+      }))
+      await within(dialog).findByRole('link', { name: 'owner/paper' })
+    })
+  }
+
+  it('does not overwrite current project data with a late response from the previous opening', async function () {
+    const old = Promise.withResolvers<unknown>()
+    get.withArgs(stateUrl).onFirstCall().returns(old.promise)
+    get.withArgs(stateUrl).onSecondCall().resolves({
+      mergeStatus: 'clean', repoFullName: 'owner/current', defaultBranchName: 'main', canPush: true,
+    })
+    render(<GitHubSyncCard />)
+    const first = await openIntegration()
+    await waitFor(() => expect(requestCount(stateUrl)).to.equal(1))
+    await closeIntegration(first)
+    const dialog = await openIntegration()
+    await within(dialog).findByRole('link', { name: 'owner/current' })
+    await act(async () => old.resolve({
+      mergeStatus: 'clean', repoFullName: 'owner/stale', defaultBranchName: 'main', canPush: false,
+    }))
+    expect(within(dialog).getByRole('link', { name: 'owner/current' })).to.exist
+    expect(within(dialog).queryByRole('link', { name: 'owner/stale' })).to.equal(null)
+  })
+
+  for (const url of [connectionUrl, stateUrl]) {
+    it(`keeps manual retry working after a current ${url} error`, async function () {
+      get.withArgs(url).onFirstCall().rejects(new Error('Current request failed'))
+      render(<GitHubSyncCard />)
+      const dialog = await openIntegration()
+      const retry = await within(dialog).findByRole('button', { name: 'Please try again' })
+      expect(within(dialog).queryByRole('button', { name: 'Link to your GitHub account' })).to.equal(null)
+      fireEvent.click(retry)
+      await within(dialog).findByRole('link', { name: 'owner/paper' })
+      expect(requestCount(url)).to.equal(2)
+    })
+
+    for (const exit of ['close', 'unmount']) {
+      it(`aborts the pending ${url} request on ${exit}`, async function () {
+        const pending = Promise.withResolvers<unknown>()
+        get.withArgs(url).returns(pending.promise)
+        const { unmount } = render(<GitHubSyncCard />)
+        const dialog = await openIntegration()
+        await waitFor(() => expect(requestCount(url)).to.equal(1))
+        const options = get.getCalls().find(call => call.args[0] === url)!.args[1]
+        expect(options.signal.aborted).to.equal(false)
+        expect(options.swallowAbortError).to.equal(false)
+        if (exit === 'close') await closeIntegration(dialog)
+        else unmount()
+        expect(options.signal.aborted).to.equal(true)
+        await act(async () => pending.reject(new Error('Aborted request')))
+        expect(screen.queryByRole('alert')).to.equal(null)
+      })
+    }
+  }
+
   it('keeps controls out of the integrations panel and mounts them inside the GitHub dialog', async function () {
     render(<GitHubSyncCard />)
     expect(screen.queryByRole('combobox')).to.equal(null)
