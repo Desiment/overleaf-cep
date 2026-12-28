@@ -11,7 +11,6 @@ import importOverleafModules from '../../../../macros/import-overleaf-module.mac
 import PdfCodeCheckFailedBanner from '@/features/pdf-preview/components/pdf-code-check-failed-banner'
 import getMeta from '@/utils/meta'
 import PdfLogsViewer from '@/features/pdf-preview/components/pdf-logs-viewer'
-import SnapshotBuildWarnings from './snapshot-build-warnings'
 
 function PdfPreviewPane() {
   const {
@@ -39,7 +38,6 @@ function PdfPreviewPane() {
       <PdfPreviewProvider>
         <PdfPreviewHybridToolbar />
         <PdfCodeCheckFailedBanner />
-        <SnapshotBuildWarnings />
         <PdfPreviewMessages>
           {compileTimeout < 60 && <CompileTimeWarningUpgradePrompt />}
         </PdfPreviewMessages>

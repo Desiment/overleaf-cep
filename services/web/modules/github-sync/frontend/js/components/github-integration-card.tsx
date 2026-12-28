@@ -4,7 +4,6 @@ import { useProjectContext } from '@/shared/context/project-context'
 import GithubLogo from '@/shared/svgs/github-logo'
 import IntegrationCard from '@/features/integrations-panel/integration-card'
 import GitSyncModal from './modals/git-sync-modal'
-import GitHubBranchSelector from './github-branch-selector'
 import { GitSyncModalStatus } from '../types/git-sync-types'
 import Notification from '@/shared/components/notification'
 
@@ -26,7 +25,6 @@ const GitHubSyncCard = () => {
         showPaywallBadge={false}
         onClick={() => setShowModal(true)}
       />
-      <GitHubBranchSelector projectId={projectId} refreshKey={showModal} />
       <GitSyncModal
         show={showModal}
         modalStatus={modalStatus}

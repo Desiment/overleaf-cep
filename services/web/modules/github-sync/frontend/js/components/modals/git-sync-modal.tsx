@@ -20,6 +20,7 @@ import GitSyncNeedPermissionModal from './git-sync-need-permission-modal'
 import GitSyncConfirmUnlinkModal from './git-sync-confirm-unlink-modal'
 import GitSyncUnlinkUnavailableModal from './git-sync-unlink-unavailable-modal'
 import GitSyncCannotExportModal from './git-sync-cannot-export-modal'
+import GitHubBranchSelector from '../github-branch-selector'
 
 import {
   GitSyncModalStatus,
@@ -145,6 +146,19 @@ function GitSyncModal({
       <OLModalHeader closeButton={!busy}>
         <OLModalTitle>{t('sync_with_github')}</OLModalTitle>
       </OLModalHeader>
+
+      {/* Local branch navigation must remain available without GitHub auth.
+          Do not offer competing actions while a Sync/unlink is executing. */}
+      {show &&
+        !busy &&
+        ![
+          'run-merge',
+          'run-merge-resolved',
+          'run-accept-history',
+          'confirm-unlink',
+        ].includes(modalStatus) && (
+          <GitHubBranchSelector projectId={projectId} refreshKey={show} />
+        )}
 
       {modalStatus === 'loading' && (
         <GitSyncLoadingModal
