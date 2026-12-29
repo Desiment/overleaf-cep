@@ -11,6 +11,7 @@ import SessionManager from '../Authentication/SessionManager.mjs'
 import Errors from '../Errors/Errors.js'
 import { expressify } from '@overleaf/promise-utils'
 import Settings from '@overleaf/settings'
+import logger from '@overleaf/logger'
 import CollaboratorsGetter from '../Collaborators/CollaboratorsGetter.mjs'
 import { z, zz, parseReq } from '../../infrastructure/Validation.mjs'
 
@@ -90,9 +91,13 @@ async function joinProject(req, res, next) {
   }
   if (process.env.GITHUB_SYNC_ENABLED?.toLowerCase() === 'true') {
     const { getWritePolicy } = await import('../../../../modules/github-sync/app/src/BranchWritePolicy.mjs')
+    const { githubFailureReason } = await import('../../../../modules/github-sync/app/src/GitSyncErrors.mjs')
     let policy
     try { policy = await getWritePolicy(projectId) }
-    catch { policy = { linked: true, protected: false, unavailable: true } }
+    catch (error) {
+      logger.warn({ projectId, reason: githubFailureReason(error) }, 'GitHub branch protection check failed')
+      policy = { linked: true, protected: false, unavailable: true }
+    }
     project.githubSyncLinked = policy.linked
     project.githubSyncProtected = policy.protected
     project.githubSyncUnavailable = policy.unavailable === true

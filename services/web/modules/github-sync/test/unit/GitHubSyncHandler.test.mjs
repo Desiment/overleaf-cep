@@ -86,6 +86,20 @@ describe('GitHubSyncHandler grouped imports and exports', () => {
   })
   afterEach(async ctx => fs.rm(ctx.directory, { recursive: true, force: true }))
 
+  it.for([
+    ['MissingTokenError', 'token_missing'],
+    ['TokenDecryptionError', 'token_decryption_failed'],
+    ['InvalidTokenError', 'token_rejected'],
+  ])('keeps Link available for %s and logs only a safe reason', async ([name, reason], ctx) => {
+    const errors = await import('../../app/src/GitSyncErrors.mjs')
+    ctx.getUserToken.mockRejectedValue(new errors[name]('sensitive-token-details'))
+    expect(await ctx.handler.getGitConnState('user')).toBe(false)
+    expect(ctx.logger.info).toHaveBeenCalledWith(
+      { userId: 'user', reason }, 'GitHub account is not connected'
+    )
+    expect(JSON.stringify(ctx.logger.info.mock.calls)).not.toContain('sensitive-token-details')
+  })
+
   it('creates a shared repository connection for a new import', async ctx => {
     expect(
       await ctx.handler.importRepo('user', 'Paper', 'old-owner/paper', 'draft')
