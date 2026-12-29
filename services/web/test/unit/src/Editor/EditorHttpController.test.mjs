@@ -378,6 +378,31 @@ describe('EditorHttpController', function () {
       expect(ctx.res.sendStatus).toHaveBeenCalledWith(403)
     })
 
+    it.for([
+      ['MissingTokenError', 'token_missing'],
+      ['TokenDecryptionError', 'token_decryption_failed'],
+      ['InvalidTokenError', 'token_rejected'],
+      ['RateLimitError', 'rate_limited'],
+      ['PermissionDeniedError', 'permission_denied'],
+      ['ProviderRequestError', 'provider_request_failed'],
+      ['NotFoundError', 'not_found'],
+    ])('logs a safe reason for %s and keeps editing disabled', async ([name, reason], ctx) => {
+      vi.stubEnv('GITHUB_SYNC_ENABLED', 'true')
+      const errors = await import('../../../../modules/github-sync/app/src/GitSyncErrors.mjs')
+      ctx.getWritePolicy.mockRejectedValue(new errors[name]('sensitive-provider-details'))
+      await new Promise((resolve, reject) => {
+        ctx.res.callback = resolve
+        ctx.EditorHttpController.joinProject(ctx.req, ctx.res, reject)
+      })
+      expect(ctx.logger.warn).toHaveBeenCalledWith(
+        { projectId: ctx.project._id.toString(), reason }, 'GitHub branch protection check failed'
+      )
+      expect(JSON.stringify(ctx.logger.warn.mock.calls)).not.toContain('sensitive-provider-details')
+      expect(ctx.res.json).toHaveBeenCalledWith(expect.objectContaining({
+        privilegeLevel: 'readOnly', project: expect.objectContaining({ githubSyncUnavailable: true }),
+      }))
+    })
+
     describe('successfully', function () {
       beforeEach(async function (ctx) {
         await new Promise(resolve => {

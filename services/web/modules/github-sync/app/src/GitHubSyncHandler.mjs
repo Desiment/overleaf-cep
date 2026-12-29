@@ -10,7 +10,7 @@ import HistoryManager from './HistoryManager.mjs'
 import TokenManager from './TokenManager.mjs'
 import BranchProjectManager from './BranchProjectManager.mjs'
 import { importProjectAtCommit } from './GitHubProjectImporter.mjs'
-import { InvalidTokenError, NotFoundError, GitNotLinkedError } from './GitSyncErrors.mjs'
+import { InvalidTokenError, NotFoundError, GitNotLinkedError, githubFailureReason } from './GitSyncErrors.mjs'
 import { sameFiles } from './SnapshotFiles.mjs'
 import { loadFilePolicy } from './SyncFilePolicy.mjs'
 import { createGitIgnore } from './GitIgnore.mjs'
@@ -26,7 +26,7 @@ async function getGitConnState(userId) {
     return true
   } catch (err) {
     if (err instanceof InvalidTokenError) {
-      logger.debug( { err, userId }, 'token invalid, treating as not connected')
+      logger.info({ reason: githubFailureReason(err), userId }, 'GitHub account is not connected')
       return false
     }
     throw OError.tag(err, 'failed to validate token', { userId })

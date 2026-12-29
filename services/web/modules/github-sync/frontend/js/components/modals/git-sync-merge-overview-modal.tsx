@@ -19,6 +19,7 @@ import {
 } from '../../types/git-sync-types'
 
 type GitSyncMergeOverviewModalProps = {
+  embedded?: boolean
   handleHide: () => void
   setModalStatus: (modalStatus: GitSyncModalStatus) => void
   projectSyncState: ProjectSyncState
@@ -49,6 +50,7 @@ type UnmergedCommitsResponse = {
 }
 
 const GitSyncMergeOverviewModal = ({
+  embedded = false,
   handleHide,
   setModalStatus,
   projectSyncState,
@@ -66,6 +68,8 @@ const GitSyncMergeOverviewModal = ({
 
   const [confirmHistory, setConfirmHistory] = useState(false)
   const receiveOnly = data?.protected || projectSyncState.canPush === false
+  const noChanges = data && !data.deleted && !data.diverged &&
+    data.isProjectUpdated === false && data.commits?.length === 0
 
   const loadUnmergedCommits = () => {
     setConfirmHistory(false)
@@ -93,51 +97,66 @@ const GitSyncMergeOverviewModal = ({
   return (
     <>
       <OLModalBody>
-        <p>
-          {t('project_linked_to')}:&nbsp;
-          <a
-            href={`https://github.com/${projectSyncState.repoFullName}`}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            {projectSyncState.repoFullName}
-          </a>
-        </p>
-        <p>
-          {t('github_branch')}:{' '}
-          <strong>{projectSyncState.defaultBranchName}</strong>
-        </p>
-        <p className="small">
-          {t('github_last_completed_sync')}:{' '}
-          {projectSyncState.lastSyncAt ? (
-            <time dateTime={projectSyncState.lastSyncAt}>
-              {new Date(projectSyncState.lastSyncAt).toLocaleString()}
-            </time>
-          ) : (
-            t('github_sync_time_not_recorded')
-          )}
-        </p>
-        {projectSyncState.lastSyncCommit && (
-          <p className="small">
-            {t('github_sync_base_commit')}:{' '}
+        {!embedded && (
+          <p>
+            {t('project_linked_to')}:&nbsp;
             <a
-              href={`https://github.com/${projectSyncState.repoFullName}/commit/${projectSyncState.lastSyncCommit}`}
+              href={`https://github.com/${projectSyncState.repoFullName}`}
               target="_blank"
               rel="noreferrer noopener"
             >
-              {projectSyncState.lastSyncCommit.slice(0, 7)}
+              {projectSyncState.repoFullName}
             </a>
           </p>
         )}
-        {syncResult && (
-          <Notification
-            type="success"
-            content={t(
-              syncResult === 'received'
-                ? 'github_receive_completed'
-                : 'github_sync_completed'
-            )}
+        {(!embedded || !projectSyncState.hasIndependentBranches) && <p>
+          {t('github_branch')}:{' '}
+          <strong>{projectSyncState.defaultBranchName}</strong>
+        </p>}
+        <h3 className="github-sync-commits-heading">
+          {t('github_current_branch_changes')}
+          <OLIconButton
+            icon="refresh"
+            size="sm"
+            variant="ghost"
+            onClick={loadUnmergedCommits}
+            disabled={isLoading}
+            accessibilityLabel={t('refresh')}
           />
+        </h3>
+        <details className="small mb-3">
+          <summary>{t('github_sync_details')}</summary>
+          <p className="small">
+            {t('github_last_completed_sync')}:{' '}
+            {projectSyncState.lastSyncAt ? (
+              <time dateTime={projectSyncState.lastSyncAt}>
+                {new Date(projectSyncState.lastSyncAt).toLocaleString()}
+              </time>
+            ) : (
+              t('github_sync_time_not_recorded')
+            )}
+          </p>
+          {projectSyncState.lastSyncCommit && (
+            <p className="small">
+              {t('github_sync_base_commit')}:{' '}
+              <a
+                href={`https://github.com/${projectSyncState.repoFullName}/commit/${projectSyncState.lastSyncCommit}`}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {projectSyncState.lastSyncCommit.slice(0, 7)}
+              </a>
+            </p>
+          )}
+        </details>
+        {syncResult && (
+          <p role="status" className="text-success small">
+            {t(
+              syncResult === 'received'
+                ? 'github_snapshot_received'
+                : 'github_snapshot_synced'
+            )}
+          </p>
         )}
 
         {isLoading && (
@@ -155,8 +174,6 @@ const GitSyncMergeOverviewModal = ({
 
         {isSuccess && data && (
           <>
-            <hr />
-
             {data.deleted && <Notification type="warning" content={t('github_branch_deleted')} />}
             {data.protected && <Notification type="info" content={t('github_branch_protected')} />}
 
@@ -166,7 +183,8 @@ const GitSyncMergeOverviewModal = ({
                 content={t('github_repository_diverged')}
               />
             )}
-            {data.isProjectUpdated !== null && <p>
+            {noChanges && <p>{t('github_no_sync_changes')}</p>}
+            {!noChanges && data.isProjectUpdated !== null && <p>
               {t(
                 data.isProjectUpdated
                   ? 'github_local_changes_pending'
@@ -178,19 +196,11 @@ const GitSyncMergeOverviewModal = ({
               <Notification type="warning" content={t('github_accept_history_confirmation', { sha: data.head })} />
             )}
 
-            <h3 className="github-sync-commits-heading">
+            {!noChanges && <h3 className="github-sync-commits-heading">
               {t('recent_commits_in_github')}
+            </h3>}
 
-              <OLIconButton
-                icon="refresh"
-                size="sm"
-                variant="ghost"
-                onClick={loadUnmergedCommits}
-                accessibilityLabel={t('refresh')}
-              />
-            </h3>
-
-            {!data.deleted && !data.diverged && data.commits?.length === 0 && (
+            {!noChanges && !data.deleted && !data.diverged && data.commits?.length === 0 && (
               <div>
                 <p className="small">{t('no_new_commits_in_github')}</p>
               </div>
@@ -275,19 +285,7 @@ const GitSyncMergeOverviewModal = ({
       </OLModalBody>
 
       <OLModalFooter>
-        <div className="d-flex justify-content-between w-100">
-          <div className="d-flex gap-2">
-            {projectSyncState.canUnlink && (
-              <OLButton
-                variant="danger-ghost"
-                onClick={() => setModalStatus('confirm-unlink')}
-              >
-                {t('unlink')}
-              </OLButton>
-            )}
-          </div>
-
-          <div className="d-flex gap-2">
+          <div className="d-flex flex-wrap justify-content-end gap-2 w-100">
             {isSuccess && data?.diverged && data.head && onAcceptHistory && (
               <OLButton variant="danger" onClick={() => {
                 if (confirmHistory) onAcceptHistory(data.head!)
@@ -314,7 +312,7 @@ const GitSyncMergeOverviewModal = ({
               {t(
                 receiveOnly
                   ? 'github_receive_changes'
-                  : 'sync'
+                  : embedded ? 'github_sync_current_branch' : 'sync'
               )}
             </OLButton>
 
@@ -322,7 +320,6 @@ const GitSyncMergeOverviewModal = ({
               {t('close')}
             </OLButton>
           </div>
-        </div>
       </OLModalFooter>
     </>
   )

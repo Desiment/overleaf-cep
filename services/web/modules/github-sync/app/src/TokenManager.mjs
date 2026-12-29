@@ -3,7 +3,7 @@ import OError from '@overleaf/o-error'
 import Mongo from '../../../../app/src/Features/Helpers/Mongo.mjs'
 import { GitHubSyncUserCredentials } from '../models/githubSyncUserCredentials.mjs'
 import { AccessTokenEncryptor } from './AccessTokenEncryptorHelper.mjs'
-import { InvalidTokenError } from './GitSyncErrors.mjs'
+import { MissingTokenError, TokenDecryptionError } from './GitSyncErrors.mjs'
 
 const { normalizeQuery } = Mongo
 
@@ -18,15 +18,15 @@ async function encryptAccessToken(accessToken) {
 async function decryptAccessToken(tokenEncrypted) {
   try {
     return await AccessTokenEncryptor.decryptToJson(tokenEncrypted)
-  } catch (err) {
-    throw new InvalidTokenError('failed to decrypt token', { status: 401 }, err)
+  } catch {
+    throw new TokenDecryptionError('failed to decrypt token', { status: 401 })
   }
 }
 
 // ------------------------- exports -------------------------- //
 async function getUserToken(userId) {
   const credentials = await GitHubSyncUserCredentials.findOne(normalizeQuery({ userId }))
-  if (!credentials) throw new InvalidTokenError('no user token', { userId, status: 400 })
+  if (!credentials) throw new MissingTokenError('no user token', { userId, status: 400 })
   return await decryptAccessToken(credentials.github)
 }
 
