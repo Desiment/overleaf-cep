@@ -65,4 +65,20 @@ describe('GitHub history acceptance overview', function () {
     fireEvent.click(button)
     await waitFor(() => expect(status).to.have.been.calledWith('run-merge'))
   })
+
+  it('uses a single empty-state message only when both sides are known to have no changes', async function () {
+    show({ commits: [], diverged: false, isProjectUpdated: false })
+    await screen.findByText('No changes to synchronize in this branch.')
+    expect(screen.queryByText('No local file changes since the Sync comparison commit.')).not.to.exist
+    expect(screen.queryByRole('heading', { name: 'Recent commits in GitHub' })).not.to.exist
+    expect(screen.getByRole('button', { name: 'Refresh' })).to.exist
+    expect(screen.getByRole('button', { name: 'Sync' }).hasAttribute('disabled')).to.equal(true)
+  })
+
+  it('does not describe unknown local changes as synchronized', async function () {
+    show({ commits: [], diverged: false, isProjectUpdated: null })
+    await screen.findByText('No new commits in GitHub since last merge.')
+    expect(screen.queryByText('No changes to synchronize in this branch.')).not.to.exist
+    expect(screen.queryByText('No local file changes since the Sync comparison commit.')).not.to.exist
+  })
 })

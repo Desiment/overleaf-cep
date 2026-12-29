@@ -40,7 +40,8 @@ describe('GitHub integration controls', function () {
         }
         case '/project/root/github-sync/state': return {
           mergeStatus: 'clean', repoFullName: 'owner/paper',
-          defaultBranchName: 'main', canPush: true,
+          defaultBranchName: 'main', canPush: true, canUnlink: canManage, hasIndependentBranches: true,
+          lastSyncCommit: 'a'.repeat(40), lastSyncAt: '2026-12-29T18:00:00Z',
         }
         case '/project/root/github-sync/merge/overview': return {
           commits: [], diverged: false, isProjectUpdated: localChanges,
@@ -195,7 +196,9 @@ describe('GitHub integration controls', function () {
     expect(get).not.to.have.been.called
 
     const dialog = await openIntegration()
-    for (const name of ['Change branch', 'Global Sync', 'Unlink GitHub repository', 'Git graph', 'Archived documents and discussions']) {
+    expect(within(dialog).queryByRole('button', { name: 'Change branch' })).to.equal(null)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'More actions' }))
+    for (const name of ['Global Sync', 'Unlink GitHub repository', 'Git graph', 'Archived documents and discussions']) {
       expect(within(dialog).getByRole('button', { name })).to.exist
     }
     expect(post).not.to.have.been.called
@@ -225,6 +228,7 @@ describe('GitHub integration controls', function () {
     render(<GitHubSyncCard />)
     const dialog = await openIntegration()
     expect(within(dialog).queryByRole('button', { name: 'Global Sync' })).to.equal(null)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'More actions' }))
     expect(within(dialog).queryByRole('button', { name: 'Unlink GitHub repository' })).to.equal(null)
     expect(within(dialog).getByRole('button', { name: 'Git graph' })).to.exist
     expect(post).not.to.have.been.called
@@ -236,7 +240,7 @@ describe('GitHub integration controls', function () {
     post.withArgs('/project/root/github-sync/merge').returns(merge.promise)
     render(<GitHubSyncCard />)
     const dialog = await openIntegration()
-    const sync = await within(dialog).findByRole('button', { name: 'Sync' })
+    const sync = await within(dialog).findByRole('button', { name: 'Sync current branch' })
     await waitFor(() => expect(sync.hasAttribute('disabled')).to.equal(false))
     fireEvent.click(sync)
     await waitFor(() => expect(post).to.have.been.calledWith('/project/root/github-sync/merge'))
@@ -252,6 +256,7 @@ describe('GitHub integration controls', function () {
       const remove = sinon.stub(fetchJSON, 'deleteJSON')
       render(<GitHubSyncCard />)
       const integration = await openIntegration()
+      if (name !== 'Global Sync') fireEvent.click(within(integration).getByRole('button', { name: 'More actions' }))
       fireEvent.click(within(integration).getByRole('button', { name }))
       const heading = await screen.findByRole('heading', { name })
       const child = heading.closest('[role="dialog"]') as HTMLElement
@@ -263,4 +268,57 @@ describe('GitHub integration controls', function () {
       expect(remove).not.to.have.been.called
     })
   }
+
+  it('shows one repository and branch control, with secondary and destructive actions collapsed', async function () {
+    render(<GitHubSyncCard />)
+    const dialog = await openIntegration()
+    await within(dialog).findByText('No changes to synchronize in this branch.')
+    expect(within(dialog).getAllByRole('link', { name: 'owner/paper' })).to.have.length(1)
+    expect(within(dialog).getAllByText('GitHub branch')).to.have.length(1)
+    expect(within(dialog).queryByRole('button', { name: 'Change branch' })).to.equal(null)
+    expect(within(dialog).getByRole('button', { name: 'Global Sync' })).to.exist
+    expect(within(dialog).getByRole('button', { name: 'Sync current branch' }).hasAttribute('disabled')).to.equal(true)
+    expect(within(dialog).queryByText('No local file changes since the Sync comparison commit.')).to.equal(null)
+    expect(within(dialog).queryByText('No new commits in GitHub since last merge.')).to.equal(null)
+    for (const name of ['Unlink', 'Unlink GitHub repository', 'Git graph', 'Archived documents and discussions']) {
+      expect(within(dialog).queryByRole('button', { name })).to.equal(null)
+    }
+    const tools = within(dialog).getByRole('button', { name: 'More actions' })
+    expect(tools.getAttribute('aria-expanded')).to.equal('false')
+    fireEvent.click(tools)
+    expect(tools.getAttribute('aria-expanded')).to.equal('true')
+    expect(within(dialog).getAllByRole('button', { name: 'Unlink GitHub repository' })).to.have.length(1)
+    expect(within(dialog).queryByRole('button', { name: 'Unlink' })).to.equal(null)
+    fireEvent.click(tools)
+    expect(within(dialog).queryByRole('button', { name: 'Unlink GitHub repository' })).to.equal(null)
+    expect(post).not.to.have.been.called
+  })
+
+  it('keeps synchronization metadata in a collapsed details section', async function () {
+    render(<GitHubSyncCard />)
+    const dialog = await openIntegration()
+    const summary = await within(dialog).findByText('Sync details')
+    const details = summary.closest('details')!
+    expect(details.open).to.equal(false)
+    fireEvent.click(summary)
+    expect(details.open).to.equal(true)
+    expect(within(details).getByRole('link', { name: 'aaaaaaa' }).getAttribute('href')).to.equal(`https://github.com/owner/paper/commit/${'a'.repeat(40)}`)
+    expect(post).not.to.have.been.called
+  })
+
+  it('preserves branch identity and a single unlink action for legacy connections', async function () {
+    get.withArgs('/project/root/github-sync/branches').resolves({ linked: false, canUnlink: true })
+    get.withArgs(stateUrl).resolves({
+      mergeStatus: 'clean', repoFullName: 'owner/paper', defaultBranchName: 'legacy-main',
+      canPush: true, canUnlink: true, hasIndependentBranches: false,
+    })
+    render(<GitHubSyncCard />)
+    fireEvent.click(screen.getByRole('button', { name: /GitHub.*Sync with a GitHub repository/i }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('legacy-main')
+    expect(within(dialog).getAllByRole('link', { name: 'owner/paper' })).to.have.length(1)
+    expect(within(dialog).getAllByRole('button', { name: 'Unlink GitHub repository' })).to.have.length(1)
+    expect(within(dialog).queryByRole('button', { name: 'Unlink' })).to.equal(null)
+    expect(within(dialog).queryByRole('combobox')).to.equal(null)
+  })
 })

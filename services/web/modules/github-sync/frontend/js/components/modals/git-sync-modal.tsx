@@ -145,7 +145,15 @@ function GitSyncModal({
       themed
     >
       <OLModalHeader closeButton={!busy}>
-        <OLModalTitle>{t('sync_with_github')}</OLModalTitle>
+        <div className="overflow-hidden">
+          <OLModalTitle>{t('sync_with_github')}</OLModalTitle>
+          {projectSyncState?.repoFullName && <a
+            className="d-block mt-1 text-break"
+            href={`https://github.com/${projectSyncState.repoFullName}`}
+            target="_blank"
+            rel="noreferrer noopener"
+          >{projectSyncState.repoFullName}</a>}
+        </div>
       </OLModalHeader>
 
       {/* Local branch navigation must remain available without GitHub auth.
@@ -198,6 +206,7 @@ function GitSyncModal({
 
       {modalStatus === 'merge-overview' && projectSyncState && (
         <GitSyncMergeOverviewModal
+          embedded
           projectId={projectId}
           projectSyncState={projectSyncState}
           setModalStatus={setModalStatus}

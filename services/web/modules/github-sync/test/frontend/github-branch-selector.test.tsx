@@ -67,6 +67,23 @@ describe('GitHubBranchSelector', function () {
     await waitFor(() => expect(container.childElementCount).to.equal(0))
   })
 
+  it('only offers Change branch for a different selection and refreshes without a mutation', async function () {
+    const get = sinon.stub(fetchJSON, 'getJSON').resolves({
+      linked: true, currentBranch: 'main', branches: ['main', 'B'],
+    })
+    const post = sinon.stub(fetchJSON, 'postJSON')
+    render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    const select = await screen.findByRole('combobox', { name: 'GitHub branch' })
+    expect(screen.queryByRole('button', { name: 'Change branch' })).not.to.exist
+    fireEvent.change(select, { target: { value: 'B' } })
+    expect(screen.getByRole('button', { name: 'Change branch' })).to.exist
+    fireEvent.change(select, { target: { value: 'main' } })
+    expect(screen.queryByRole('button', { name: 'Change branch' })).not.to.exist
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh branches' }))
+    await waitFor(() => expect(get).to.have.been.calledTwice)
+    expect(post).not.to.have.been.called
+  })
+
   it('offers Global Sync only when the server grants the Sync ACL', async function () {
     const get = sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canSync: false, branches: ['main'], currentBranch: 'main' })
     const { rerender } = render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
@@ -94,6 +111,7 @@ describe('GitHubBranchSelector', function () {
   it('offers owner unlink even when GitHub is unavailable', async function () {
     sinon.stub(fetchJSON, 'getJSON').resolves({ linked: true, canUnlink: true, branches: ['main'], currentBranch: 'main', remoteUnavailable: true })
     render(<GitHubBranchSelector projectId="root" refreshKey={false} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
     await screen.findByRole('button', { name: /unlink github repository/i })
   })
 
