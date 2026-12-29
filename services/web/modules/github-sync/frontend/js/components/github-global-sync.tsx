@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { postJSON, FetchError } from '@/infrastructure/fetch-json'
+import { getJSON, postJSON, FetchError } from '@/infrastructure/fetch-json'
 import { useEditorManagerContext } from '@/features/ide-react/context/editor-manager-context'
 import OLButton from '@/shared/components/ol/ol-button'
 import Notification from '@/shared/components/notification'
@@ -15,6 +15,8 @@ type Branch = {
   error?: string
 }
 type Plan = { rootProjectId: string; canDelete: boolean; branches: Branch[] }
+type HistoryOverview = { diverged: boolean; deleted?: boolean; head?: string; isProjectUpdated: boolean | null }
+type HistoryConfirmation = { branch: Branch; head: string; isProjectUpdated: boolean | null }
 
 export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: string; onRefresh: () => void }) {
   const { t } = useTranslation()
@@ -25,6 +27,7 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
   const [canDelete, setCanDelete] = useState(false)
   const [anchorId, setAnchorId] = useState<string | null>(projectId)
   const [confirm, setConfirm] = useState<Branch | null>(null)
+  const [historyConfirmation, setHistoryConfirmation] = useState<HistoryConfirmation | null>(null)
   const [error, setError] = useState('')
   const labels = {
     pending: t('github_global_pending'), running: t('github_global_running'),
@@ -45,6 +48,7 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
     setBusy(true)
     setError('')
     setConfirm(null)
+    setHistoryConfirmation(null)
     setBranches([])
     try {
       await flush()
@@ -97,6 +101,50 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
     }
   }
 
+  const reviewHistory = async (branch: Branch) => {
+    if (busy || !branch.projectId) return
+    setBusy(true)
+    setError('')
+    setConfirm(null)
+    setHistoryConfirmation(null)
+    update({ ...branch, error: undefined })
+    try {
+      const overview = await getJSON<HistoryOverview | null>(`/project/${branch.projectId}/github-sync/merge/overview`)
+      if (!overview?.diverged || !overview.head || overview.deleted) {
+        throw new Error(t('github_global_history_changed'))
+      }
+      setHistoryConfirmation({ branch, head: overview.head, isProjectUpdated: overview.isProjectUpdated })
+    } catch (err) {
+      update({ ...branch, error: message(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const acceptHistory = async () => {
+    if (busy || !historyConfirmation?.branch.projectId) return
+    const { branch, head } = historyConfirmation
+    setBusy(true)
+    setError('')
+    try {
+      await flush()
+      const result = await postJSON<{ mergeStatus: string; canPush?: boolean }>(`/project/${branch.projectId}/github-sync/accept-history`, {
+        body: { confirmed: true, expectedHead: head },
+      })
+      if (result.mergeStatus !== 'clean' && result.mergeStatus !== 'conflict') {
+        throw new Error(t('generic_something_went_wrong'))
+      }
+      update({ ...branch, status: result.mergeStatus === 'conflict' ? 'conflict' : 'synced', receiveOnly: result.canPush === false, error: undefined })
+      onRefresh()
+    } catch (err) {
+      update({ ...branch, error: message(err) })
+    } finally {
+      // A failure, including a moved remote head, requires a fresh review.
+      setHistoryConfirmation(null)
+      setBusy(false)
+    }
+  }
+
   const open = async (targetId: string) => {
     setBusy(true)
     try {
@@ -109,7 +157,7 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
 
   return <>
     <OLButton variant="secondary" onClick={() => setShow(true)}>{t('github_global_sync')}</OLButton>
-    <OLModal show={show} onHide={() => { if (!busy) setShow(false) }} backdrop="static" keyboard={!busy} size="lg" themed>
+    <OLModal show={show} onHide={() => { if (!busy) { setShow(false); setHistoryConfirmation(null) } }} backdrop="static" keyboard={!busy} size="lg" themed>
       <OLModalHeader closeButton={!busy}><OLModalTitle>{t('github_global_sync')}</OLModalTitle></OLModalHeader>
       <OLModalBody>
         <p>{t('github_global_description')}</p>
@@ -119,9 +167,16 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
             <strong>{branch.branchName}</strong>{': '}{labels[branch.status]}
             {branch.receiveOnly && <p className="small">{t('github_receive_only')}</p>}
             {branch.error && <Notification type="error" content={branch.error} />}
-            {branch.projectId && branch.status !== 'removed' && <div className="d-flex gap-2">
+            {branch.projectId && branch.status !== 'removed' && <div className="d-flex flex-wrap gap-2">
               <OLButton variant="secondary" disabled={busy} onClick={() => open(branch.projectId!)}>{t('github_global_open_branch')}</OLButton>
-              {branch.status === 'deleted' && canDelete && <OLButton variant="danger-ghost" disabled={busy} onClick={() => setConfirm(branch)}>{t('github_global_remove_branch')}</OLButton>}
+              {branch.status === 'history-required' && historyConfirmation?.branch.projectId !== branch.projectId && <OLButton variant="danger-ghost" disabled={busy} onClick={() => reviewHistory(branch)}>{t('github_accept_history')}</OLButton>}
+              {branch.status === 'deleted' && canDelete && <OLButton variant="danger-ghost" disabled={busy} onClick={() => { setConfirm(branch); setHistoryConfirmation(null) }}>{t('github_global_remove_branch')}</OLButton>}
+            </div>}
+            {historyConfirmation && historyConfirmation.branch.projectId === branch.projectId && <div className="mt-2">
+              {historyConfirmation.isProjectUpdated !== null && <p>{t(historyConfirmation.isProjectUpdated ? 'github_local_changes_pending' : 'github_no_local_changes')}</p>}
+              <Notification type="warning" content={t('github_accept_history_confirmation', { sha: historyConfirmation.head })} />
+              <OLButton variant="secondary" disabled={busy} onClick={() => setHistoryConfirmation(null)}>{t('cancel')}</OLButton>{' '}
+              <OLButton variant="danger" disabled={busy} onClick={acceptHistory}>{t('github_confirm_accept_history')}</OLButton>
             </div>}
           </div>)}
         </div>
@@ -132,7 +187,7 @@ export default function GitHubGlobalSync({ projectId, onRefresh }: { projectId: 
         </div>}
       </OLModalBody>
       <OLModalFooter>
-        <OLButton variant="secondary" disabled={busy} onClick={() => setShow(false)}>{t('close')}</OLButton>
+        <OLButton variant="secondary" disabled={busy} onClick={() => { setShow(false); setHistoryConfirmation(null) }}>{t('close')}</OLButton>
         <OLButton variant="primary" disabled={busy || !anchorId} onClick={run}>{busy ? t('loading') : t('github_global_start')}</OLButton>
       </OLModalFooter>
     </OLModal>
